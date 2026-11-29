@@ -552,6 +552,9 @@ async function upgrade(connection: WebSocket, token: string, revision: number): 
     const channel: ChannelKeys = { ...key, daemonKey };
     await chrome.storage.local.set({ channel });
     attempt = 0;
+    // Commands in flight finish on this connection first.
+    while (jobs.size > 0 && socket === connection)
+      await new Promise((done) => setTimeout(done, 100));
     if (socket === connection) connection.close(1000, "switching to an encrypted connection");
   } catch (error) {
     console.error("enroll a channel key", (error as Error).message);
