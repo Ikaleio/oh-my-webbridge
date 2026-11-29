@@ -31,6 +31,7 @@ jobs:
       - run: go test -race ./...
       - run: go build -trimpath -ldflags='-s -w' -o dist/omw ./cmd/omw
       - run: pnpm test
+      - run: pnpm run test:e2e:update
       - run: node scripts/install-test-chrome.mjs
       - run: pnpm run test:e2e
       - name: Ensure gpg is available
@@ -77,3 +78,4 @@ jobs:
       - run: pnpm run build
       - run: node scripts/install-test-chrome.mjs
       - run: node --test tests/e2e-native.test.mjs
+      - run: node --test tests/e2e-update.test.mjs
