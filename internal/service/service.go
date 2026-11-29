@@ -35,11 +35,20 @@ func windowsQuote(s string) (string, error) {
 	return `"` + s + strings.Repeat(`\`, trailing) + `"`, nil
 }
 
+// windowsDir is the Windows directory, which holds the console host.
+func windowsDir() string {
+	if dir := os.Getenv("SystemRoot"); dir != "" {
+		return dir
+	}
+	return `C:\Windows`
+}
+
 // Template returns the login entry for platform: a launchd property list, a
 // systemd user unit, or the command of the Windows Run key value. On Windows
 // the daemon runs under a headless console host, so no window opens at login,
 // and --home passes the configuration directory that the Run key cannot set
-// as an environment variable.
+// as an environment variable. The command holds resolved paths and is stored
+// as REG_SZ, so a % in a path stays literal.
 func Template(platform, executable, dir string) (string, error) {
 	switch platform {
 	case "darwin":
@@ -83,7 +92,11 @@ WantedBy=default.target
 		if err != nil {
 			return "", err
 		}
-		return `%SystemRoot%\System32\conhost.exe --headless ` + exe + ` serve --home ` + home, nil
+		conhost, err := windowsQuote(windowsDir() + `\System32\conhost.exe`)
+		if err != nil {
+			return "", err
+		}
+		return conhost + ` --headless ` + exe + ` serve --home ` + home, nil
 	default:
 		return "", fmt.Errorf("login services are supported on macOS, Linux and Windows, not %s", platform)
 	}

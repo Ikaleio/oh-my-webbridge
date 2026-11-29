@@ -251,16 +251,25 @@ fi
 # The Windows user Path receives the install directory, so new terminals,
 # WSL sessions and Python find omw.exe.
 if [ "$TARGET" = windows ]; then
+  entry="$(windows_path "$INSTALL_DIR")"
   # shellcheck disable=SC2016 # PowerShell expands these variables.
-  OMW_PATH_ENTRY="$(windows_path "$INSTALL_DIR")" WSLENV="${WSLENV:+$WSLENV:}OMW_PATH_ENTRY" \
+  if path_result="$(OMW_PATH_ENTRY="$entry" WSLENV="${WSLENV:+$WSLENV:}OMW_PATH_ENTRY" \
     powershell.exe -NoProfile -NonInteractive -Command '
+      $ErrorActionPreference = "Stop"
       $entry = $env:OMW_PATH_ENTRY
       $path = [Environment]::GetEnvironmentVariable("Path", "User")
       $parts = @(if ($path) { $path -split ";" | Where-Object { $_ } })
       if ($parts -notcontains $entry) {
         [Environment]::SetEnvironmentVariable("Path", (($parts + $entry) -join ";"), "User")
         "added"
-      }' 2>/dev/null | tr -d '\r' | grep -q added && ok "added $(windows_path "$INSTALL_DIR") to the Windows user Path" || true
+      }' 2>&1)"; then
+    case "$path_result" in
+      *added*) ok "added $entry to the Windows user Path" ;;
+    esac
+  else
+    warn "could not add $entry to the Windows user Path: $(printf '%s' "$path_result" | tr -d '\r' | tail -n 1)"
+    warn "add it under Settings > System > About > Advanced system settings > Environment Variables"
+  fi
 fi
 
 # ---- start -----------------------------------------------------------------

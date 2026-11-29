@@ -6,14 +6,17 @@ import (
 )
 
 func TestWindowsEntryQuotesPaths(t *testing.T) {
+	t.Setenv("SystemRoot", `C:\Windows`)
 	for _, tc := range []struct{ executable, dir, want string }{
 		{
 			`C:\Users\Ada Lovelace\AppData\Local\Programs\oh-my-webbridge\omw.exe`,
 			`C:\Users\Ada Lovelace\AppData\Roaming\oh-my-webbridge`,
-			`%SystemRoot%\System32\conhost.exe --headless "C:\Users\Ada Lovelace\AppData\Local\Programs\oh-my-webbridge\omw.exe" serve --home "C:\Users\Ada Lovelace\AppData\Roaming\oh-my-webbridge"`,
+			`"C:\Windows\System32\conhost.exe" --headless "C:\Users\Ada Lovelace\AppData\Local\Programs\oh-my-webbridge\omw.exe" serve --home "C:\Users\Ada Lovelace\AppData\Roaming\oh-my-webbridge"`,
 		},
 		// A closing quote after backslashes needs them doubled to stay literal.
-		{`D:\omw.exe`, `D:\`, `%SystemRoot%\System32\conhost.exe --headless "D:\omw.exe" serve --home "D:\\"`},
+		{`D:\omw.exe`, `D:\`, `"C:\Windows\System32\conhost.exe" --headless "D:\omw.exe" serve --home "D:\\"`},
+		// The value is REG_SZ: a percent sign in a path is not expanded.
+		{`D:\%TEMP%\omw.exe`, `D:\%TEMP%`, `"C:\Windows\System32\conhost.exe" --headless "D:\%TEMP%\omw.exe" serve --home "D:\%TEMP%"`},
 	} {
 		got, err := Template("windows", tc.executable, tc.dir)
 		if err != nil || got != tc.want {

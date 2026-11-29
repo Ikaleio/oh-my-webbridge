@@ -13,9 +13,9 @@ import (
 const (
 	runKey   = `Software\Microsoft\Windows\CurrentVersion\Run`
 	runValue = "oh-my-webbridge"
-	// REG_EXPAND_SZ from winnt.h: Windows expands %SystemRoot% when it runs
-	// the entry.
-	regExpandSZ = 2
+	// REG_SZ from winnt.h: the command is used as written, without
+	// environment variable expansion.
+	regSZ = 1
 )
 
 var (
@@ -53,7 +53,7 @@ func setRunValue(command string) error {
 	if err != nil {
 		return err
 	}
-	status, _, _ := regSetValueEx.Call(uintptr(key), uintptr(unsafe.Pointer(name)), 0, regExpandSZ, uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)*2))
+	status, _, _ := regSetValueEx.Call(uintptr(key), uintptr(unsafe.Pointer(name)), 0, regSZ, uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)*2))
 	if status != 0 {
 		return syscall.Errno(status)
 	}
