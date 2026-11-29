@@ -258,6 +258,8 @@ test(
       // The worker's capped reconnect delay is 30 seconds. Bootstrap gets the
       // same budget as daemon-restart recovery, including handshake time.
       await until(async () => (await status())?.extension_connected, "extension connected", 35000);
+      // Pairing exchanged keys: the connection is encrypted.
+      assert.equal((await status()).browsers[0].channel, "omw.v2");
     } catch (error) {
       const diagnostics = await Promise.race([
         Promise.all([
