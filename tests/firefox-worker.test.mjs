@@ -4,6 +4,12 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { bundle, firefoxApi } from "./fixtures/firefox-api.mjs";
 
+// The background asks /ping on 127.0.0.1:17373 whether the daemon accepts
+// encrypted connections before it connects with a token alone. Test files run
+// in parallel, and tests/sdk.test.mjs serves its own daemon on that port, so
+// /ping answers here without the network unless a test mocks fetch.
+globalThis.fetch = async () => new Response(null, { status: 404 });
+
 const token = "c".repeat(64);
 // Starts the Firefox background against fake APIs and a fake daemon socket
 // that answers hello and records every frame the extension sends. Like a
