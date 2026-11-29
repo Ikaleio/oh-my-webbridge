@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 )
 
 // Browsers that can connect an extension. Chrome serves unbound sessions when
@@ -64,7 +63,9 @@ type link struct {
 	version          string
 	extensionVersion string
 	conn             *websocket.Conn
-	ready            bool
+	// seal encrypts the frames of an omw.v2 connection; nil on omw.v1.
+	seal  *sealer
+	ready bool
 	// pending counts the commands in flight on this connection; h.mu guards it.
 	pending int
 	// Every frame to the extension is written at its turn in queue.
@@ -140,7 +141,15 @@ func (l *link) write(turn chan struct{}, stop <-chan struct{}, data []byte) erro
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), frameWriteTimeout)
 	defer cancel()
-	return l.conn.Write(ctx, websocket.MessageText, data)
+	if l.seal == nil {
+		return l.conn.Write(ctx, websocket.MessageText, data)
+	}
+	frame, err := l.seal.seal(data)
+	if err != nil {
+		_ = l.conn.Close(websocket.StatusPolicyViolation, err.Error())
+		return err
+	}
+	return l.conn.Write(ctx, websocket.MessageBinary, frame)
 }
 
 // encode encodes a frame the daemon composes itself, which cannot fail.
@@ -181,7 +190,11 @@ type BrowserStatus struct {
 	ExtensionVersion string `json:"extensionVersion,omitempty"`
 	Protocol         int    `json:"protocol,omitempty"`
 	Compatibility    string `json:"compatibility,omitempty"`
-	rejectedAt       time.Time
+	// Channel is omw.v2 for an encrypted connection and omw.v1 for an
+	// unencrypted one; ExtensionKey is the fingerprint of the extension key.
+	Channel      string `json:"channel,omitempty"`
+	ExtensionKey string `json:"extensionKey,omitempty"`
+	rejectedAt   time.Time
 }
 
 type Hub struct {
@@ -240,7 +253,11 @@ func (h *Hub) Browsers() []BrowserStatus {
 			} else if l.extensionVersion != Version {
 				compat = "compatible-skew"
 			}
-			out = append(out, BrowserStatus{Browser: browser, BrowserVersion: l.version, Connected: true, Protocol: Protocol, ExtensionVersion: l.extensionVersion, Compatibility: compat})
+			channel, key := legacySubprotocol, ""
+			if l.seal != nil {
+				channel, key = ChannelSubprotocol, l.seal.peer
+			}
+			out = append(out, BrowserStatus{Browser: browser, BrowserVersion: l.version, Connected: true, Protocol: Protocol, ExtensionVersion: l.extensionVersion, Compatibility: compat, Channel: channel, ExtensionKey: key})
 		} else if status, ok := h.rejected[browser]; ok && time.Since(status.rejectedAt) < time.Minute {
 			out = append(out, status)
 		}
@@ -265,8 +282,8 @@ func (h *Hub) rejectProtocol(browser string, peer Packet) {
 // Attach registers one browser connection, answers its hello and serves it
 // until it closes. A second connection for an already connected browser is
 // refused; the other browser's connection is unaffected.
-func (h *Hub) Attach(ctx context.Context, c *websocket.Conn, browser string, peer Packet) error {
-	l := &link{browser: browser, version: peer.BrowserVersion, extensionVersion: peer.ExtensionVersion, conn: c, closed: make(chan struct{})}
+func (h *Hub) Attach(ctx context.Context, c *websocket.Conn, browser string, peer Packet, seal *sealer, offer int) error {
+	l := &link{browser: browser, version: peer.BrowserVersion, extensionVersion: peer.ExtensionVersion, conn: c, seal: seal, closed: make(chan struct{})}
 	h.mu.Lock()
 	if h.links[browser] != nil {
 		h.mu.Unlock()
@@ -290,14 +307,18 @@ func (h *Hub) Attach(ctx context.Context, c *websocket.Conn, browser string, pee
 	h.mu.Lock()
 	l.ready = true
 	h.mu.Unlock()
-	if err := l.write(hello, ctx.Done(), encode(Packet{Type: "hello", Protocol: Protocol, DaemonVersion: Version})); err != nil {
+	if err := l.write(hello, ctx.Done(), encode(Packet{Type: "hello", Protocol: Protocol, DaemonVersion: Version, Channel: offer})); err != nil {
 		return err
 	}
-	c.SetReadLimit(MaxMessage)
+	c.SetReadLimit(MaxMessage + frameOverhead)
 	for {
-		var msg Packet
-		if err := wsjson.Read(ctx, c, &msg); err != nil {
+		data, err := readFrame(ctx, c, seal)
+		if err != nil {
 			return err
+		}
+		var msg Packet
+		if err = json.Unmarshal(data, &msg); err != nil {
+			return &channelViolation{"invalid frame: " + err.Error()}
 		}
 		if msg.Type == "ping" {
 			if err := l.write(l.queue.enter(), ctx.Done(), encode(Packet{Type: "pong"})); err != nil {
