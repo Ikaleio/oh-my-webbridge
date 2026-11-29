@@ -66,7 +66,7 @@ The daemon and the browser run on Windows. Pick the shell first, because quoting
 - The daemon and browser use Windows paths. In WSL, convert paths you pass (`path`, `files`, the `install-skill` directory) with `wslpath -w`, or `wslpath -m` for JSON, and paths you receive with `wslpath -u`. In Git Bash, use `cygpath -w`. In JSON, write `C:/Users/me/page.png` or double the backslashes.
 - Git Bash rewrites arguments that start with `/`. Set `MSYS_NO_PATHCONV=1` for such a command. Stdin is not rewritten.
 - With only PowerShell, write a `.py` file that runs `subprocess.run(["omw", "call", session, action, "-"], input=json.dumps(args), capture_output=True, text=True, encoding="utf-8")`, then run `python file.py`. Or run `bash` or `wsl -e bash -lc` on a script file.
-- Never pass JSON as an argument from PowerShell. Windows PowerShell 5.1 drops the inner double quotes and `omw` fails with `args must be a JSON object`.
+- Never pass JSON as an argument from PowerShell. Windows PowerShell 5.1 drops the inner double quotes and `omw` fails with `args must be a JSON object`. See [Windows](references/windows.mdx).
 
 ## Hand back the pages
 
