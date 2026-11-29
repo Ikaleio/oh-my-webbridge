@@ -16,12 +16,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/oh-my-webbridge/oh-my-webbridge/internal/bridge"
 	"github.com/oh-my-webbridge/oh-my-webbridge/internal/config"
 	"github.com/oh-my-webbridge/oh-my-webbridge/internal/service"
+	"github.com/oh-my-webbridge/oh-my-webbridge/internal/update"
 	"github.com/oh-my-webbridge/oh-my-webbridge/skills"
 )
 
@@ -32,6 +34,10 @@ func main() {
 	}
 }
 func run(args []string) error {
+	// The daemon logs instead; every other command starts with the reminder.
+	if len(args) == 0 || args[0] != "serve" {
+		remind(os.Stderr)
+	}
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "version") {
 		fmt.Println(bridge.Version)
 		return nil
@@ -51,11 +57,17 @@ omw call [--browser chrome|firefox] [--timeout-ms N] SESSION ACTION [JSON|-]
 omw service install             start the daemon at login (launchd, systemd or the
                                 Windows Run key) and start it now
 omw service uninstall           remove the login entry and stop the daemon
+omw update [--check]            install the latest release now and restart the
+                                daemon, or only report it
 omw skill                       print the bundled agent guide
 omw install-skill [--refresh] DIRECTORY  install the guide and offline references
 
 Use OMW_HOME for a separate configuration directory. The browser endpoint is
-fixed at 127.0.0.1:17373; no network-facing bind is supported.`)
+fixed at 127.0.0.1:17373; no network-facing bind is supported.
+
+The daemon installs releases without breaking changes on its own. Set
+OMW_UPDATE=notify (or "update": "notify" in config.json) to be reminded
+instead, or OMW_UPDATE=off to stop checking.`)
 		return nil
 	}
 	if args[0] == "install-skill" {
@@ -103,8 +115,13 @@ fixed at 127.0.0.1:17373; no network-facing bind is supported.`)
 	case "status", "doctor":
 		if args[0] == "doctor" {
 			fmt.Fprintln(os.Stderr, "config:", filepath.Join(c.Dir, "config.json"), "(keep private)")
+			if err := updateLine(c); err != nil {
+				return err
+			}
 		}
 		return status(c)
+	case "update":
+		return updateCommand(c, args[1:])
 	case "stop":
 		return request(c, "POST", "/shutdown", nil)
 	case "start":
@@ -398,6 +415,14 @@ func serve(c config.Config) error {
 			return fmt.Errorf("cdp endpoint %q: %w", c.CDP, err)
 		}
 	}
+	mode, err := updateMode(c)
+	if err != nil {
+		return err
+	}
+	exe, err := executable()
+	if err != nil {
+		return err
+	}
 	listener, err := net.Listen("tcp", c.Address)
 	if err != nil {
 		return err
@@ -406,6 +431,21 @@ func serve(c config.Config) error {
 	defer stop()
 	api := bridge.New(c)
 	api.Shutdown = stop
+	var restarting atomic.Bool
+	api.Restart = func() {
+		restarting.Store(true)
+		stop()
+	}
+	go update.Daemon{
+		Dir:        c.Dir,
+		Exe:        exe,
+		Current:    bridge.Version,
+		Mode:       mode,
+		URL:        updateURL(),
+		Idle:       func() bool { return api.Hub.Inflight() == 0 },
+		Restart:    api.Restart,
+		FirstCheck: 30 * time.Second,
+	}.Run(ctx)
 	server := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 125 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	shutdownDone := make(chan struct{})
 	go func() {
@@ -418,10 +458,13 @@ func serve(c config.Config) error {
 			slog.Error("shutdown", "error", err)
 		}
 	}()
-	slog.Info("bridge ready", "address", c.Address, "protocol", bridge.Protocol)
+	slog.Info("bridge ready", "address", c.Address, "protocol", bridge.Protocol, "update", mode)
 	err = server.Serve(listener)
 	if errors.Is(err, http.ErrServerClosed) {
 		<-shutdownDone
+		if restarting.Load() {
+			return relaunch(c, exe)
+		}
 		return nil
 	}
 	return err

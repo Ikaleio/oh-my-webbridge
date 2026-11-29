@@ -23,6 +23,7 @@
     "test:e2e:firefox": "node --test tests/e2e-firefox.test.mjs",
     "test:e2e:firefox-page": "node --test tests/firefox-page.test.mjs",
     "test:e2e:dual": "node --test tests/e2e-dual.test.mjs",
+    "test:e2e:update": "node --test tests/e2e-update.test.mjs",
     "bench": "node benchmarks/run.mjs",
     "release:pack": "node scripts/package-release.mjs",
     "changeset": "changeset",

@@ -25,10 +25,12 @@ description: 擴充功能與 daemon 讀取哪些資料、資料送往何處，�
 
 擴充功能大約每天向 `api.github.com` 查詢公開的發行版本資料。GitHub 會收到一般連線資訊，例如你的 IP 位址。請求不包含 Cookie、憑證、已安裝的版本、daemon token 或瀏覽活動。你可以在擴充功能設定中關閉「自動檢查發行版本」。
 
+daemon 啓動 30 秒後與之後每六小時會向 `api.github.com` 查詢公開的發行版本清單，安裝更新時會從 `github.com` 下載發行版本封存檔。請求的 `User-Agent` 帶有 daemon 版本，不包含 token、瀏覽器資料或設定。設定 `OMW_UPDATE=off`，或在 `config.json` 中設定 `"update": "off"`，即可停止這些請求；請見[更新](./reference/cli.mdx#update)。
+
 ## 磁碟上的資料 [#data-on-disk]
 
 - 擴充功能把 daemon token、設定與版本檢查快取保存在瀏覽器的擴充功能儲存空間。工作階段狀態保存在工作階段儲存空間，瀏覽器重新啓動時會清除。
-- daemon 把設定（包括 token）與工作階段綁定保存在設定目錄：macOS 為 `~/Library/Application Support/oh-my-webbridge`，Linux 為 `~/.config/oh-my-webbridge`，或 `OMW_HOME` 指定的目錄。螢幕截圖與 PDF 寫入指令指定的路徑，未指定時寫入該目錄下的 `artifacts`。
+- daemon 把設定（包括 token）、工作階段綁定與上次更新檢查的結果保存在設定目錄：macOS 為 `~/Library/Application Support/oh-my-webbridge`，Linux 為 `~/.config/oh-my-webbridge`，Windows 為 `%AppData%\oh-my-webbridge`，或 `OMW_HOME` 指定的目錄。螢幕截圖與 PDF 寫入指令指定的路徑，未指定時寫入該目錄下的 `artifacts`。
 - `download` 動作儲存的檔案位於瀏覽器的下載資料夾。
 
 ## 分析 [#analytics]

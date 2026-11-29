@@ -17,16 +17,28 @@ type Config struct {
 	Token   string `json:"token"`
 	Address string `json:"address"`
 	CDP     string `json:"cdp,omitempty"`
+	// Update is auto, notify or off; see internal/update. OMW_UPDATE takes
+	// precedence.
+	Update string `json:"update,omitempty"`
+}
+
+// Dir is the configuration directory: OMW_HOME, or oh-my-webbridge in the
+// user configuration directory.
+func Dir() (string, error) {
+	if dir := os.Getenv("OMW_HOME"); dir != "" {
+		return dir, nil
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "oh-my-webbridge"), nil
 }
 
 func Load() (Config, error) {
-	dir := os.Getenv("OMW_HOME")
-	if dir == "" {
-		base, err := os.UserConfigDir()
-		if err != nil {
-			return Config{}, err
-		}
-		dir = filepath.Join(base, "oh-my-webbridge")
+	dir, err := Dir()
+	if err != nil {
+		return Config{}, err
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return Config{}, err

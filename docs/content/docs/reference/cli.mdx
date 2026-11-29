@@ -4,7 +4,7 @@ icon: Terminal
 description: Commands of the omw daemon and command line client.
 ---
 
-`omw` is the Go daemon and its command line client. It listens on `127.0.0.1:17373` and has no option to bind another address or a network interface. `serve` and `start` run the daemon. `stop`, `status`, `doctor`, `pair` and `call` need one already running. `connection`, `skill`, `install-skill`, `service install`, `service uninstall`, `version` and `help` work without it.
+`omw` is the Go daemon and its command line client. It listens on `127.0.0.1:17373` and has no option to bind another address or a network interface. `serve` and `start` run the daemon. `stop`, `status`, `doctor`, `pair` and `call` need one already running. `connection`, `skill`, `install-skill`, `service install`, `service uninstall`, `update`, `version` and `help` work without it.
 
 | Command                 | Purpose                                                     |
 | ----------------------- | ----------------------------------------------------------- |
@@ -18,12 +18,13 @@ description: Commands of the omw daemon and command line client.
 | `omw call`              | Send one action to a session.                               |
 | `omw service install`   | Start the daemon at login and start it now.                 |
 | `omw service uninstall` | Remove the login entry and stop the daemon.                 |
+| `omw update`            | Install the latest release and restart the daemon.          |
 | `omw install-skill`     | Write the bundled agent guide below a directory.            |
 | `omw skill`             | Print the bundled agent guide.                              |
 | `omw version`           | Print the daemon version.                                   |
 | `omw help`              | Print the command list.                                     |
 
-Every command exits with status 0 on success. On failure it prints `omw: ` and the error to stderr, then exits with status 1.
+Every command exits with status 0 on success. On failure it prints `omw: ` and the error to stderr, then exits with status 1. Every command except `serve` first prints an update reminder on stderr when one applies; see [update](#update).
 
 ## serve
 
@@ -73,7 +74,11 @@ firefox: not connected
 
 Connected browsers show the extension and daemon releases and their compatibility. An incompatible protocol is reported with both protocol versions and the component to update before reconnecting.
 
-`doctor` adds the path of `config.json` to stderr before those lines.
+`doctor` adds the path of `config.json` and the update mode with the last check to stderr before those lines:
+
+```text
+update: auto; latest 0.3.2, checked 2026-11-29T17:00:00+09:00
+```
 
 `status` is an authenticated request. Without a running daemon it exits with status 1 and the connection error.
 
@@ -159,6 +164,47 @@ The macOS and Linux services keep the daemon running: `KeepAlive` on macOS, `Res
 
 `service uninstall` removes the entry. On macOS and Linux the service manager stops the daemon; on Windows the command asks a running daemon to exit and prints `stopped`. It exits with status 1 when no entry is installed.
 
+## update
+
+```sh
+omw update
+omw update --check
+```
+
+The daemon looks for releases on GitHub 30 seconds after it starts, unless it checked in the last six hours, and then every six hours. What it does with a newer release depends on the update mode:
+
+| Mode             | Release without breaking changes             | Release with breaking changes |
+| ---------------- | -------------------------------------------- | ----------------------------- |
+| `auto` (default) | Installed in place, then the daemon restarts | Reminder on every command     |
+| `notify`         | One-line reminder on every command           | Reminder on every command     |
+| `off`            | No check                                     | No check                      |
+
+`OMW_UPDATE` sets the mode and takes precedence over `"update"` in `config.json`. A release counts as breaking when its notes list breaking changes; the reminder covers every release newer than the running one, so a breaking release followed by a fix still needs `omw update`.
+
+An automatic update downloads the archive of the platform (`.tar.gz`, or `.zip` on Windows), checks it against the release's `SHA256SUMS` and the digest GitHub reports, runs the new binary to confirm its version and replaces the running one in the same directory. The daemon restarts once no command is in flight: the launchd job or systemd unit of `omw service install` starts it again, and otherwise the daemon starts the new binary itself, as `omw start` does. A binary in a package manager directory (Homebrew, Nix, Scoop, Snap) or a directory the user cannot write is left alone; the reminder then shows the reason.
+
+Every command except `serve` prints the reminder on stderr before its own output, so stdout stays machine-readable:
+
+```text
+==> Update available: oh-my-webbridge 0.4.0 (this omw is 0.3.2)
+    It has breaking changes, so it is not installed automatically.
+    Read the release notes, then run: omw update
+    Release notes: https://github.com/oh-my-webbridge/oh-my-webbridge/releases/tag/v0.4.0
+```
+
+A release with security fixes repeats its first line three times, in every mode except `off`, until the daemon runs that release:
+
+```text
+⚠️  SECURITY UPDATE: oh-my-webbridge 0.3.3 fixes security issues. This omw is 0.3.2.
+⚠️  SECURITY UPDATE: oh-my-webbridge 0.3.3 fixes security issues. This omw is 0.3.2.
+⚠️  SECURITY UPDATE: oh-my-webbridge 0.3.3 fixes security issues. This omw is 0.3.2.
+    Install it now: omw update
+```
+
+`omw update` installs the newest release, including one with breaking changes, then asks a running daemon to restart and waits up to 20 seconds for it to report the new version. `omw update --check` prints the newest release and installs nothing. `OMW_UPDATE_URL` replaces the release list with a mirror in the format of the GitHub releases API.
+
+The browser extensions update through the Chrome Web Store and Firefox Add-ons. Releases without breaking changes keep the wire protocol, so an updated daemon works with the installed extension.
+
 ## install-skill and skill
 
 ```sh
@@ -197,11 +243,12 @@ The directory is resolved in this order:
 
 The CLI, the daemon, the user service and the [SDK](./sdk.mdx) all read the same directory. Every command that reads the configuration creates it with mode 0700 when it is missing. On Windows the file modes have no effect; the directory is private through the access control list of the user profile.
 
-| File            | Contents                                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------------------------ |
-| `config.json`   | `token` (64 hex characters), `address`, and an optional `cdp` endpoint. Created with mode 0600 on first use. |
-| `bindings.json` | Session to browser bindings, mode 0600, read at startup.                                                     |
-| `daemon.log`    | Output of the daemon started by `omw start`, emptied on every start.                                         |
-| `artifacts/`    | Screenshots and PDFs saved without an explicit `path`.                                                       |
+| File            | Contents                                                                                                                               |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `config.json`   | `token` (64 hex characters), `address`, an optional `cdp` endpoint and an optional `update` mode. Created with mode 0600 on first use. |
+| `update.json`   | The result of the last update check, read by every command for the reminder.                                                           |
+| `bindings.json` | Session to browser bindings, mode 0600, read at startup.                                                                               |
+| `daemon.log`    | Output of the daemon started by `omw start` or restarted after an update, emptied on every `omw start`.                                |
+| `artifacts/`    | Screenshots and PDFs saved without an explicit `path`.                                                                                 |
 
 The token in `config.json` is the only credential. Anyone who reads the file can drive the paired browsers, so keep the directory private and do not copy `config.json` between machines.

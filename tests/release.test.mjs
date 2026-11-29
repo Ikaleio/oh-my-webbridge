@@ -163,6 +163,50 @@ test("release notes retain user headings, links and migration text without hashe
   assert.throws(() => releaseSection(changelog, "0.3.0"), /no release/u);
 });
 
+test("release notes start with the update flags and list security fixes first", () => {
+  const release = { name: "oh-my-webbridge", newVersion: "1.0.0", type: "major" };
+  const notes = renderNotes(
+    {
+      changesets: [
+        {
+          id: "a-feature",
+          releases: [{ name: release.name, type: "minor" }],
+          summary: "# Read frames\n\nFrames are listed.",
+        },
+        {
+          id: "b-token",
+          releases: [{ name: release.name, type: "patch" }],
+          summary: "# Reject replayed frames\n\n<!-- security -->\n\nOld frames fail.",
+        },
+        {
+          id: "c-protocol",
+          releases: [{ name: release.name, type: "major" }],
+          summary: "# Encrypt the extension connection\n\nPair again.",
+        },
+      ],
+    },
+    release,
+  );
+  assert.equal(notes.split("\n")[0], '<!-- omw-release: {"breaking":true,"security":true} -->');
+  const order = ["### Security fixes", "#### Reject replayed frames", "### Breaking changes"];
+  const positions = order.map((text) => notes.indexOf(text));
+  assert.ok(
+    positions.every((p, i) => p >= 0 && (i === 0 || p > positions[i - 1])),
+    notes,
+  );
+  assert.equal(notes.match(/Reject replayed frames/gu).length, 1);
+  const plain = renderNotes(
+    {
+      changesets: [
+        { id: "a", releases: [{ name: release.name, type: "patch" }], summary: "# Fix\n\nFixed." },
+      ],
+    },
+    { ...release, type: "patch" },
+  );
+  assert.equal(plain.split("\n")[0], '<!-- omw-release: {"breaking":false,"security":false} -->');
+  assert.doesNotMatch(plain, /### Security fixes/u);
+});
+
 test("fragment headings stay inside their version section and code blocks stay intact", () => {
   const release = { name: "oh-my-webbridge", newVersion: "0.2.0" };
   const render = (summary) => {
