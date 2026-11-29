@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.4.0](https://github.com/oh-my-webbridge/oh-my-webbridge/compare/v0.3.1...v0.4.0)
+
+<!-- omw-release: {"breaking":false,"security":false} -->
+
+### New capabilities
+
+#### Keep the daemon up to date
+
+The daemon checks GitHub for releases 30 seconds after it starts and every six hours. It installs releases without breaking changes on its own: it verifies the archive against `SHA256SUMS` and the digest GitHub reports, replaces its binary and restarts once no command is in flight. Releases with breaking changes are not installed automatically; every `omw` command prints a reminder on stderr until you run `omw update`. A release with security fixes repeats a ⚠️ warning three times.
+
+`OMW_UPDATE=notify` (or `"update": "notify"` in `config.json`) turns automatic installs into reminders, and `OMW_UPDATE=off` stops the checks. `omw update` installs the newest release and restarts the daemon; `omw update --check` only reports it. `omw doctor` shows the mode and the last check. ([#77](https://github.com/oh-my-webbridge/oh-my-webbridge/pull/77))
+
+#### Encrypt the extension connection
+
+The connection between the daemon and each browser extension is encrypted. Pairing exchanges X25519 keys, and every connection runs a Noise KK handshake whose keys come from HKDF-SHA256, salted with the token. Frames travel as AES-256-GCM ciphertext with a sequence number per direction, so a replayed, reordered or forged frame closes the connection, and the token no longer crosses the socket.
+
+Extensions paired before this release enroll a key in the encrypted handshake on their next connection, without sending the token; no new pairing is needed. `omw connection` prints the daemon and extension key fingerprints and the encryption of each connection, and the extension settings show the same fingerprints. The daemon keeps its key in `channel.json` in the configuration directory. ([#79](https://github.com/oh-my-webbridge/oh-my-webbridge/pull/79))
+
+#### Install with one command
+
+`curl -fsSL https://oh-my-webbridge.github.io/install.sh | bash` on macOS, Linux, WSL and Git Bash, or `irm https://oh-my-webbridge.github.io/install.ps1 | iex` in Windows PowerShell, downloads the latest release, checks it against `SHA256SUMS`, installs `omw`, starts the daemon and installs the agent skill for the agents it finds. Running it again upgrades in place. `--service` (`-Service`) starts the daemon at login, and `--version`, `--dir`, `--no-start` and `--no-skill` adjust the install.
+
+macOS and Linux releases also come as `.tar.gz`, which needs only `tar` to extract. ([#72](https://github.com/oh-my-webbridge/oh-my-webbridge/pull/72))
+
+#### Run the daemon on Windows
+
+Releases include `omw-<version>-windows-amd64.zip` and `omw-<version>-windows-arm64.zip` with `bin/omw.exe`. `omw start` runs the daemon without a console window and keeps it running after the terminal or SSH session closes. `omw service install` adds a login entry under the user's Run key, which needs no administrator rights and opens no window, and starts the daemon at once.
+
+`omw service uninstall` removes the login entry on macOS, Linux and Windows and stops the daemon. `omw serve --home DIR` selects the configuration directory like `OMW_HOME`. ([#70](https://github.com/oh-my-webbridge/oh-my-webbridge/pull/70))
+
+### Improvements and fixes
+
+#### Refresh bundled protection rules (2026-11-24 snapshot)
+
+Update pinned official filter sources and their include closure. Existing installations change only after installing the reviewed release; runtime rule downloads remain disabled. Inspect the source hashes and browser smoke results before merging.
+
+#### Guide agents on Windows
+
+The new Windows guide covers installation, the login entry and the shells agents use: WSL2 (recommended), Git Bash and Python 3, with JSON on stdin and path conversion for each. It warns against passing JSON arguments from PowerShell, which reach `omw` without their inner quotes. The agent skill carries a Windows section and the guide in its offline references. ([#74](https://github.com/oh-my-webbridge/oh-my-webbridge/pull/74))
+
+### Downloads
+
+Choose the native archive for your operating system and CPU and verify it against `SHA256SUMS`. The install script downloads and verifies the archive for you: `curl -fsSL https://oh-my-webbridge.github.io/install.sh | bash` on macOS, Linux, WSL and Git Bash, or `irm https://oh-my-webbridge.github.io/install.ps1 | iex` in Windows PowerShell. Windows archives are `.zip` files that hold `bin/omw.exe`. macOS and Linux archives come as `.tar.gz` and as `.tar.zst` with zstd level 3. Load the extracted Chrome MV3 directory in Chrome. The agent kit includes the SDK and guide.
+
+The release workflow submits `omw-0.4.0-chrome-mv3.zip` to the Chrome Web Store and the unsigned add-on to addons.mozilla.org; each store publishes the version after its review.
+
+Firefox release builds install `omw-0.4.0-firefox-mv3-unsigned.xpi` permanently only after it is signed. For development, load the extracted Firefox MV3 directory as a temporary add-on in `about:debugging`. See [Firefox installation](https://oh-my-webbridge.github.io/en/firefox/#install).
+
+Browser benchmarks report interface costs on a deterministic fixture; they do not establish real-site reliability. Platform acceptance and remaining differences are recorded in the repository.
+
 ## [0.3.1](https://github.com/oh-my-webbridge/oh-my-webbridge/compare/v0.3.0...v0.3.1)
 
 ### Improvements and fixes
