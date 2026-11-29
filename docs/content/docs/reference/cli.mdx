@@ -140,7 +140,7 @@ chrome: encrypted (omw.v2), extension key a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f3
 
 The token is 32 random bytes in hex, the same value that `config.json` holds. It authorizes every request other than `GET /ping` and `POST /pair`, including CDP connections, and salts the keys of the encrypted extension connection. Treat it as a secret: do not paste it into issues, logs or pages.
 
-`channel` describes the encrypted extension connection. `daemon_key` is the fingerprint of the daemon key, and `extension_keys` lists the fingerprints of the keys that paired extensions enrolled, per browser. `connections` lists the connected browsers while the daemon runs: `omw.v2` is encrypted, and `omw.v1` is an extension without keys, which the daemon accepts with the token. Compare the fingerprints with the ones under **Settings**, **Connection** in the extension. See [Encrypted extension connection](../architecture.mdx#encrypted-extension-connection) for the handshake.
+`channel` describes the encrypted extension connection. `daemon_key` is the fingerprint of the daemon key, and `extension_keys` lists the fingerprints of the keys that paired extensions enrolled, per browser. `connections` lists the connected browsers while the daemon runs: `omw.v2` is encrypted, and `omw.v1` is an extension release before encryption, which the daemon accepts with the token. Compare the fingerprints with the ones under **Settings**, **Connection** in the extension. See [Encrypted extension connection](../architecture.mdx#encrypted-extension-connection) for the handshake.
 
 ## call
 

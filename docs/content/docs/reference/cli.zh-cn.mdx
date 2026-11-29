@@ -142,7 +142,7 @@ chrome: encrypted (omw.v2), extension key a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f3
 
 token 是以十六进制表示的 32 个随机字节，与 `config.json` 保存的值相同。它授权除了 `GET /ping` 与 `POST /pair` 之外的每个请求，包括 CDP 连接，也是加密扩展程序连接密钥的 salt。请把它当作机密：不要贴到 issue、日志或网页中。
 
-`channel` 描述加密的扩展程序连接。`daemon_key` 是 daemon 密钥的指纹，`extension_keys` 依浏览器列出已配对扩展程序所登记密钥的指纹。daemon 运行时，`connections` 列出已连接的浏览器：`omw.v2` 为加密连接，`omw.v1` 则是没有密钥、daemon 以 token 接受的扩展程序。请将这些指纹与扩展程序中**设置**、**连接**下的指纹比对。交握细节请见[加密的扩展程序连接](../architecture.mdx#encrypted-extension-connection)。
+`channel` 描述加密的扩展程序连接。`daemon_key` 是 daemon 密钥的指纹，`extension_keys` 依浏览器列出已配对扩展程序所登记密钥的指纹。daemon 运行时，`connections` 列出已连接的浏览器：`omw.v2` 为加密连接，`omw.v1` 则是加密功能推出前、daemon 以 token 接受的扩展程序版本。请将这些指纹与扩展程序中**设置**、**连接**下的指纹比对。交握细节请见[加密的扩展程序连接](../architecture.mdx#encrypted-extension-connection)。
 
 ## call [#call]
 

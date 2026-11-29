@@ -12,7 +12,7 @@ Two processes make up oh-my-webbridge. The daemon `omw` is a Go binary that list
 
 The daemon holds state that outlives a browser window.
 
-- Authentication. Every request is checked against the token here, except `GET /ping`, `POST /pair` and the encrypted extension connection, whose handshake proves the token and an enrolled key.
+- Authentication. Every request is checked against the token here, except `GET /ping`, `POST /pair` and the encrypted extension connection, whose handshake proves the token.
 - Routing. It keeps one connection per browser and sends each command to Chrome or Firefox.
 - Concurrency and deadlines. It admits requests, applies a timeout, and answers `busy` when a limit is reached.
 - Files. It writes screenshots and PDFs to the paths you give it, and reads upload files for Firefox, whose extension cannot read local files.
@@ -64,7 +64,7 @@ Firefox runs an MV3 event page, which the browser suspends after 30 seconds idle
 The daemon is reachable only from the machine it runs on, and the token is the only credential.
 
 - It binds `127.0.0.1:17373` and rejects a request whose Host is not `127.0.0.1`.
-- Web origins are rejected. Only `chrome-extension://` origins with 32 letters from a to p and `moz-extension://` origins with a UUID are accepted, and only on `/extension`, `/enroll`, `/ping` and `/pair`.
+- Web origins are rejected. Only `chrome-extension://` origins with 32 letters from a to p and `moz-extension://` origins with a UUID are accepted, and only on `/extension`, `/ping` and `/pair`.
 - The CLI and the SDK send the token as `Authorization: Bearer`. No token appears in the URL.
 - `GET /ping` reports the version without a token. `POST /pair` requires an extension origin and redeems the six-digit code for the token and the daemon's channel key.
 - The extension connection is encrypted; see [Encrypted extension connection](#encrypted-extension-connection). The token never crosses that socket.
@@ -77,15 +77,15 @@ The daemon is reachable only from the machine it runs on, and the token is the o
 
 The WebSocket between the daemon and each extension uses the subprotocol `omw.v2`, which encrypts every frame after a handshake.
 
-**Keys.** The daemon keeps a static X25519 key in `channel.json` in the configuration directory (mode 0600), with the public keys of the paired extensions, up to eight per browser (one per profile). When the setup page redeems a pairing code, the extension sends a new static public key with the code and receives the daemon's. An extension that was paired before encryption connects with the token once, sees in the daemon's hello that it accepts encryption, enrolls a key with `POST /enroll` (token and extension origin required) and reconnects on `omw.v2`. Once an extension holds keys it connects only on `omw.v2`.
+**Keys.** The daemon keeps a static X25519 key in `channel.json` in the configuration directory (mode 0600), with the public keys of the paired extensions, up to eight per browser (one per profile). When the setup page redeems a pairing code, the extension sends a new static public key with the code and receives the daemon's. An extension that holds only a token, such as one paired before encryption or given a token under **Settings**, asks `GET /ping` whether the daemon accepts encryption and then enrolls a new key in the handshake below: it sets `enroll`, the daemon answers with its static key, and the daemon records the extension key once the sealed hello opens, which proves that the extension holds the token. The extension saves the keys when the daemon's sealed hello arrives. Once an extension holds keys it connects only on `omw.v2`, and a refused handshake shows the connection as refused until the browser is paired again.
 
-**Handshake.** The extension sends its ephemeral key, its static key and a 16-byte nonce. The daemon checks that the static key is enrolled for the browser of the connection's origin, then answers with its own ephemeral key and nonce, or with a reason and a close. Both sides compute the four X25519 results of the Noise KK pattern (ephemeral–ephemeral, ephemeral–static, static–ephemeral, static–static) and derive one AES-256-GCM key per direction with HKDF-SHA256. The token is the HKDF salt, and the info binds a SHA-256 hash of the browser name, both ephemeral keys, both static keys and both nonces.
+**Handshake.** The extension sends its ephemeral key, its static key and a 16-byte nonce. The daemon checks that the static key is enrolled for the browser of the connection's origin, unless the extension enrolls it, then answers with its own ephemeral key and nonce, or with a reason and a close. Both sides compute the four X25519 results of the Noise KK pattern (ephemeral–ephemeral, ephemeral–static, static–ephemeral, static–static) and derive one AES-256-GCM key per direction with HKDF-SHA256. The token is the HKDF salt, and the info binds a SHA-256 hash of the browser name, both ephemeral keys, both static keys and both nonces.
 
 **Frames.** Every frame after the handshake, the hello included, is a binary message: an 8-byte sequence number and the AES-256-GCM ciphertext of the JSON frame. The nonce is the direction and the sequence number. Each side accepts only the next sequence number of the other side, so a replayed, dropped, reordered or reflected frame closes the connection, and ephemeral keys make the frames of one connection useless on another. A connection closes after 2³² frames in one direction; the next one has new keys.
 
 **Fingerprints.** `omw connection` prints the daemon key fingerprint, the fingerprints of the enrolled extension keys and the encryption of each live connection. The extension settings show the extension and daemon key fingerprints of the current connection. A fingerprint is the first 16 bytes of the SHA-256 of the public key in groups of four hex digits.
 
-The daemon still accepts `omw.v1` from extensions without keys, authenticated by the token in the `omw-token.<token>` subprotocol. `omw status` and `omw connection` report such a connection as not encrypted.
+The daemon still accepts `omw.v1`, authenticated by the token in the `omw-token.<token>` subprotocol, from extension releases before encryption. An extension without keys uses it only with a daemon whose `/ping` does not offer encryption, that is a daemon release before encryption. `omw status` and `omw connection` report such a connection as not encrypted.
 
 ## Resource limits
 
