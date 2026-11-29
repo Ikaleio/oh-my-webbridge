@@ -77,3 +77,4 @@ jobs:
           name: ${{ needs.package.outputs.artifact }}
           path: dist/release/
       - run: node scripts/smoke-release.mjs
+      - run: node scripts/smoke-install.mjs
