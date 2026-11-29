@@ -23,10 +23,12 @@ After pairing, the extension sends command results to the daemon at `127.0.0.1:1
 
 The extension requests public release metadata from `api.github.com` about once a day. GitHub receives ordinary connection information, such as your IP address. The request omits cookies, credentials, installed versions, daemon tokens and browser activity. You can turn off **Automatically check for releases** in the extension settings.
 
+The daemon requests the public release list from `api.github.com` 30 seconds after it starts and every six hours, and downloads release archives from `github.com` when it installs an update. The request carries the daemon version in its `User-Agent` and no token, browser data or settings. `OMW_UPDATE=off`, or `"update": "off"` in `config.json`, stops these requests; see [Updates](./reference/cli.mdx#update).
+
 ## Data on disk
 
 - The extension keeps the daemon token, settings and release check cache in the browser's extension storage. Session state lives in session storage, which the browser clears when it restarts.
-- The daemon keeps its configuration, including the token, and the session bindings in its configuration directory: `~/Library/Application Support/oh-my-webbridge` on macOS, `~/.config/oh-my-webbridge` on Linux, or the directory in `OMW_HOME`. Screenshots and PDFs go to the path given in the command, or to `artifacts` in that directory.
+- The daemon keeps its configuration, including the token, the session bindings and the result of the last update check in its configuration directory: `~/Library/Application Support/oh-my-webbridge` on macOS, `~/.config/oh-my-webbridge` on Linux, `%AppData%\oh-my-webbridge` on Windows, or the directory in `OMW_HOME`. Screenshots and PDFs go to the path given in the command, or to `artifacts` in that directory.
 - Files that the `download` action saves go to the browser's download folder.
 
 ## Analytics

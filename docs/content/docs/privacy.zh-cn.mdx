@@ -25,10 +25,12 @@ description: 扩展程序与 daemon 读取哪些数据、数据送往何处，�
 
 扩展程序大约每天向 `api.github.com` 查找公开的发布版本数据。GitHub 会收到一般连接信息，例如你的 IP 地址。请求不包含 Cookie、凭证、已安装的版本、daemon token 或浏览活动。你可以在扩展程序设置中关闭“自动检查发布版本”。
 
+daemon 启动 30 秒后与之后每六小时会向 `api.github.com` 查找公开的发布版本清单，安装更新时会从 `github.com` 下载发布版本封存盘。请求的 `User-Agent` 带有 daemon 版本，不包含 token、浏览器数据或设置。设置 `OMW_UPDATE=off`，或在 `config.json` 中设置 `"update": "off"`，即可停止这些请求；请见[更新](./reference/cli.mdx#update)。
+
 ## 磁盘上的数据 [#data-on-disk]
 
 - 扩展程序把 daemon token、设置与版本检查缓存保存在浏览器的扩展程序保存空间。会话状态保存在会话保存空间，浏览器重新启动时会清除。
-- daemon 把设置（包括 token）与会话绑定保存在设置目录：macOS 为 `~/Library/Application Support/oh-my-webbridge`，Linux 为 `~/.config/oh-my-webbridge`，或 `OMW_HOME` 指定的目录。屏幕截图与 PDF 写入命令指定的路径，未指定时写入该目录下的 `artifacts`。
+- daemon 把设置（包括 token）、会话绑定与上次更新检查的结果保存在设置目录：macOS 为 `~/Library/Application Support/oh-my-webbridge`，Linux 为 `~/.config/oh-my-webbridge`，Windows 为 `%AppData%\oh-my-webbridge`，或 `OMW_HOME` 指定的目录。屏幕截图与 PDF 写入命令指定的路径，未指定时写入该目录下的 `artifacts`。
 - `download` 动作保存的文件位于浏览器的下载文件夹。
 
 ## 分析 [#analytics]

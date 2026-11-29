@@ -6,7 +6,7 @@ description: omw daemon 与命令行客户端的命令。
 
 {/* Generated from cli.zh-tw.mdx by scripts/i18n.mjs. Edit the zh-TW page instead. */}
 
-`omw` 是 Go daemon，也是它的命令行客户端。它监听 `127.0.0.1:17373`，没有选项可以绑定其他地址或网络界面。`serve` 与 `start` 运行 daemon。`stop`、`status`、`doctor`、`pair` 与 `call` 需要已在运行中的 daemon。`connection`、`skill`、`install-skill`、`service install`、`service uninstall`、`version` 与 `help` 不需要 daemon。
+`omw` 是 Go daemon，也是它的命令行客户端。它监听 `127.0.0.1:17373`，没有选项可以绑定其他地址或网络界面。`serve` 与 `start` 运行 daemon。`stop`、`status`、`doctor`、`pair` 与 `call` 需要已在运行中的 daemon。`connection`、`skill`、`install-skill`、`service install`、`service uninstall`、`update`、`version` 与 `help` 不需要 daemon。
 
 | 命令                    | 用途                                               |
 | ----------------------- | -------------------------------------------------- |
@@ -20,12 +20,13 @@ description: omw daemon 与命令行客户端的命令。
 | `omw call`              | 对会话发送一个动作。                               |
 | `omw service install`   | 登录时启动 daemon，并立即启动。                    |
 | `omw service uninstall` | 移除登录项目并停止 daemon。                        |
+| `omw update`            | 安装最新发布版本并重新启动 daemon。                |
 | `omw install-skill`     | 把内附的 Agent 指南写入指定目录之下。              |
 | `omw skill`             | 输出内附的 Agent 指南。                            |
 | `omw version`           | 输出 daemon 版本。                                 |
 | `omw help`              | 输出命令清单。                                     |
 
-每个命令成功时以状态码 0 结束。失败时，命令把 `omw: ` 与错误消息印到 stderr，然后以状态码 1 结束。
+每个命令成功时以状态码 0 结束。失败时，命令把 `omw: ` 与错误消息印到 stderr，然后以状态码 1 结束。除了 `serve`，每个命令在有更新提醒时都会先把提醒印到 stderr；请见 [update](#update)。
 
 ## serve [#serve]
 
@@ -75,7 +76,11 @@ firefox: not connected
 
 已连接的浏览器会显示扩展程序与 daemon 的版本及其兼容状态。协议不兼容时，输出会列出双方的协议版本，并指出重新连接前需要更新的组件。
 
-`doctor` 会在这些行之前，先把 `config.json` 的路径印到 stderr。
+`doctor` 会在这些行之前，先把 `config.json` 的路径、更新模式与上次检查结果印到 stderr：
+
+```text
+update: auto; latest 0.3.2, checked 2026-11-29T17:00:00+09:00
+```
 
 `status` 是需要验证的请求。没有运行中的 daemon 时，它以状态码 1 结束，并输出连接错误。
 
@@ -161,6 +166,47 @@ macOS 与 Linux 的服务让 daemon 持续运行：macOS 使用 `KeepAlive`，Li
 
 `service uninstall` 移除该项目。在 macOS 与 Linux 上由服务管理员停止 daemon；在 Windows 上，命令会要求运行中的 daemon 结束，并输出 `stopped`。没有安装项目时，命令以状态 1 结束。
 
+## update [#update]
+
+```sh
+omw update
+omw update --check
+```
+
+daemon 启动 30 秒后会到 GitHub 查找发布版本（过去六小时内已查找过则略过），之后每六小时查找一次。遇到较新的发布版本时，处理方式取决于更新模式：
+
+| 模式           | 没有破坏性变更的发布版本       | 含破坏性变更的发布版本 |
+| -------------- | ------------------------------ | ---------------------- |
+| `auto`（默认） | 就地安装，然后 daemon 重新启动 | 每个命令都显示提醒     |
+| `notify`       | 每个命令都显示一行提醒         | 每个命令都显示提醒     |
+| `off`          | 不查找                         | 不查找                 |
+
+`OMW_UPDATE` 设置模式，并优先于 `config.json` 中的 `"update"`。发布说明列出破坏性变更的发布版本即视为含破坏性变更；提醒涵盖所有比运行中版本更新的发布版本，所以含破坏性变更的版本之后即使还有修正版，仍需要运行 `omw update`。
+
+自动更新会下载适用于该平台的封存盘（`.tar.gz`，Windows 为 `.zip`），以该发布版本的 `SHA256SUMS` 与 GitHub 回报的摘要核对，运行新的可执行文件确认版本，再取代同一目录中运行中的可执行文件。没有命令在处理中时，daemon 会重新启动：`omw service install` 的 launchd 工作或 systemd 单元会再次启动它，否则 daemon 会像 `omw start` 一样自行启动新的可执行文件。位于套件管理工具目录（Homebrew、Nix、Scoop、Snap）或用户无法写入之目录的可执行文件不会被更动，提醒中会显示原因。
+
+除了 `serve`，每个命令都会在自己的输出之前把提醒印到 stderr，所以 stdout 仍可供程序解析：
+
+```text
+==> Update available: oh-my-webbridge 0.4.0 (this omw is 0.3.2)
+    It has breaking changes, so it is not installed automatically.
+    Read the release notes, then run: omw update
+    Release notes: https://github.com/oh-my-webbridge/oh-my-webbridge/releases/tag/v0.4.0
+```
+
+含安全性修正的发布版本会把第一行重复三次；除了 `off` 以外的每个模式都会显示，直到 daemon 运行该版本为止：
+
+```text
+⚠️  SECURITY UPDATE: oh-my-webbridge 0.3.3 fixes security issues. This omw is 0.3.2.
+⚠️  SECURITY UPDATE: oh-my-webbridge 0.3.3 fixes security issues. This omw is 0.3.2.
+⚠️  SECURITY UPDATE: oh-my-webbridge 0.3.3 fixes security issues. This omw is 0.3.2.
+    Install it now: omw update
+```
+
+`omw update` 会安装最新的发布版本（包括含破坏性变更的版本），然后要求运行中的 daemon 重新启动，并最多等待 20 秒让它回报新版本。`omw update --check` 只输出最新的发布版本，不安装任何东西。`OMW_UPDATE_URL` 可把发布版本清单换成格式与 GitHub releases API 相同的镜像。
+
+浏览器扩展程序通过 Chrome Web Store 与 Firefox Add-ons 更新。没有破坏性变更的发布版本保留相同的通信协议，所以更新后的 daemon 可与已安装的扩展程序搭配使用。
+
 ## install-skill 与 skill [#install-skill-and-skill]
 
 ```sh
@@ -199,11 +245,12 @@ omw help
 
 CLI、daemon、用户服务与 [SDK](./sdk.mdx) 都读取同一个目录。每个读取配置的命令，在目录不存在时都会以 0700 权限创建它。Windows 上的文件权限没有作用；目录通过用户个人资料的访问控制清单保持私密。
 
-| 文件            | 内容                                                                                         |
-| --------------- | -------------------------------------------------------------------------------------------- |
-| `config.json`   | `token`（64 个十六进制字符）、`address`，以及选用的 `cdp` 端点。首次使用时以 0600 权限创建。 |
-| `bindings.json` | 会话与浏览器的绑定，权限 0600，在启动时读取。                                                |
-| `daemon.log`    | 由 `omw start` 启动的 daemon 的输出，每次启动都会清空。                                      |
-| `artifacts/`    | 未指定明确 `path` 时保存的屏幕截图与 PDF。                                                   |
+| 文件            | 内容                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `config.json`   | `token`（64 个十六进制字符）、`address`，以及选用的 `cdp` 端点与 `update` 模式。首次使用时以 0600 权限创建。 |
+| `update.json`   | 上次更新检查的结果，每个命令都会读取它以显示提醒。                                                           |
+| `bindings.json` | 会话与浏览器的绑定，权限 0600，在启动时读取。                                                                |
+| `daemon.log`    | 由 `omw start` 启动或更新后重新启动的 daemon 的输出，每次运行 `omw start` 都会清空。                         |
+| `artifacts/`    | 未指定明确 `path` 时保存的屏幕截图与 PDF。                                                                   |
 
 `config.json` 中的 token 是唯一的凭证。任何人读到这个文件，就能操控已配对的浏览器，因此请让这个目录保持私有，也不要在机器之间复制 `config.json`。
