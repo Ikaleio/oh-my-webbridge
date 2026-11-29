@@ -14,21 +14,58 @@ Chrome 與 Firefox 可以並行使用，且各自獨立配對。
 
 - Chrome 156 或更新版本，或 Firefox 153 或更新版本。
 - macOS 或 Linux，且與瀏覽器在同一台電腦上。
-- 解開發行版本封存檔需要 `zstd`。
+- 安裝指令碼需要 `curl` 與 `tar`，或 Windows PowerShell 5.1 以上版本。解開 `.tar.zst` 發行版本封存檔需要 `zstd`。
 - 從原始碼建置需要 Go 1.27.3、Node 24 與 pnpm 11。
 
 ## 安裝 daemon [#install-the-daemon]
 
-<Tabs items={["發行版本封存檔", "從原始碼建置"]}>
-<Tab value="發行版本封存檔">
+<Tabs items={["安裝指令碼", "發行版本封存檔", "從原始碼建置"]}>
+<Tab value="安裝指令碼">
 
-從[發行版本頁面](https://github.com/oh-my-webbridge/oh-my-webbridge/releases)下載適用於你平台的 `omw-<version>-<os>-<arch>.tar.zst`，並以同一個發行版本中的 `SHA256SUMS` 檔案核對。接著解開封存檔：
+在 macOS、Linux、WSL 與 Git Bash 中：
 
 ```sh
-zstd -dc omw-<version>-darwin-arm64.tar.zst | tar -xf - -C "$HOME/.local"
+curl -fsSL https://oh-my-webbridge.github.io/install.sh | bash
 ```
 
-封存檔內含 `bin/omw`、`README.md` 與授權檔。請把執行檔放在 `PATH` 內；登入時啟動的服務會記錄該路徑。
+在 Windows PowerShell 中：
+
+```powershell
+irm https://oh-my-webbridge.github.io/install.ps1 | iex
+```
+
+指令碼會下載適用於你系統的最新發行版本，並以 `SHA256SUMS` 核對。它把 `omw` 安裝到 `~/.local/bin`，或把 `omw.exe` 安裝到 `%LOCALAPPDATA%\Programs\oh-my-webbridge` 並把該目錄加入使用者 `Path`。接著啟動 daemon，並把 agent skill 安裝到 `~/.agents`、`~/.claude` 與 `~/.codex` 中已存在者底下的 `skills`；三者都不存在時，安裝到 `~/.agents/skills`。再次執行會就地更新：執行中的 daemon 會停止，執行檔被取代後 daemon 再次啟動。
+
+| `install.sh`      | `install.ps1`     | 作用                                           |
+| ----------------- | ----------------- | ---------------------------------------------- |
+| `--service`       | `-Service`        | 以 `omw service install` 在登入時啟動 daemon。 |
+| `--version X.Y.Z` | `-Version X.Y.Z`  | 安裝指定的發行版本，而非最新版本。             |
+| `--dir DIR`       | `-InstallDir DIR` | 安裝到 `DIR`。                                 |
+| `--no-start`      | `-NoStart`        | 不啟動 daemon。                                |
+| `--no-skill`      | `-NoSkill`        | 不安裝 agent skill。                           |
+
+`install.sh` 的選項放在 `bash -s --` 之後，`install.ps1` 的選項透過指令碼區塊傳入：
+
+```sh
+curl -fsSL https://oh-my-webbridge.github.io/install.sh | bash -s -- --service
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://oh-my-webbridge.github.io/install.ps1))) -Service
+```
+
+兩個指令碼都以 `OMW_VERSION` 與 `OMW_INSTALL_DIR` 設定版本與目錄。從 Git Bash 與 WSL 執行時，`install.sh` 會安裝 Windows 版的 `omw.exe`，因為瀏覽器在 Windows 上執行；WSL 另外會把 `~/.local/bin/omw` 連結到它。
+
+</Tab>
+<Tab value="發行版本封存檔">
+
+從[發行版本頁面](https://github.com/oh-my-webbridge/oh-my-webbridge/releases)下載適用於你平台的封存檔，並以同一個發行版本中的 `SHA256SUMS` 檔案核對：macOS 與 Linux 為 `omw-<version>-<os>-<arch>.tar.gz` 或 `.tar.zst`，Windows 為 `omw-<version>-windows-<arch>.zip`。接著解開封存檔：
+
+```sh
+tar -xzf omw-<version>-darwin-arm64.tar.gz -C "$HOME/.local"
+```
+
+封存檔內含 `bin/omw`（Windows 為 `bin/omw.exe`）、`README.md` 與授權檔。請把執行檔放在 `PATH` 內；登入時啟動的服務會記錄該路徑。
 
 </Tab>
 <Tab value="從原始碼建置">
