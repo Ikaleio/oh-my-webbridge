@@ -27,10 +27,12 @@ import (
 )
 
 type Server struct {
-	Config    config.Config
-	Hub       *Hub
-	Started   time.Time
-	Shutdown  func()
+	Config   config.Config
+	Hub      *Hub
+	Started  time.Time
+	Shutdown func()
+	// Restart ends the daemon so that it starts again on the installed binary.
+	Restart   func()
 	admitted  chan struct{}
 	ordinary  map[string]chan struct{}
 	artifacts chan struct{}
@@ -94,6 +96,15 @@ func (s *Server) Handler() http.Handler {
 		if s.Shutdown != nil {
 			go s.Shutdown()
 		}
+	})
+	// omw update restarts the daemon on the binary it installed.
+	mux.HandleFunc("POST /restart", func(w http.ResponseWriter, r *http.Request) {
+		if s.Restart == nil {
+			jsonOut(w, 501, map[string]any{"error": Fault{"unsupported", "this daemon cannot restart itself"}})
+			return
+		}
+		jsonOut(w, 200, map[string]bool{"restarting": true})
+		go s.Restart()
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
