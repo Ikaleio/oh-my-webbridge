@@ -189,8 +189,9 @@ func readBinary(r io.Reader) ([]byte, error) {
 }
 
 // replace writes binary next to exe, checks that it runs and reports version,
-// then moves it over exe. Windows cannot overwrite a running executable but
-// can rename it, so the running one moves aside to exe.old first.
+// then moves it over exe. A system that refuses to replace a running
+// executable, such as Windows, still lets it be renamed: when the direct
+// replacement fails, the running one moves aside to exe.old first.
 func replace(ctx context.Context, exe string, binary []byte, version string) error {
 	staged, err := os.CreateTemp(filepath.Dir(exe), ".omw-update-*"+filepath.Ext(exe))
 	if err != nil {
@@ -216,8 +217,8 @@ func replace(ctx context.Context, exe string, binary []byte, version string) err
 	if strings.TrimSpace(string(out)) != version {
 		return fmt.Errorf("the downloaded binary reports %q, not %s", strings.TrimSpace(string(out)), version)
 	}
-	if runtime.GOOS != "windows" {
-		return os.Rename(staged.Name(), exe)
+	if err = os.Rename(staged.Name(), exe); err == nil {
+		return nil
 	}
 	old := exe + ".old"
 	// A previous update leaves exe.old behind; its daemon has exited by now
