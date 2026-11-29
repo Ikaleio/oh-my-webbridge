@@ -46,9 +46,13 @@ try {
       ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "oh-my-webbridge"],
       options,
     );
-    // The entry names the resolved executable, which can differ from the 8.3
-    // form of the temporary directory.
-    if (!/conhost\.exe --headless ".+\\bin\\omw\.exe" serve --home "/u.test(entry.stdout))
+    // The entry is REG_SZ with resolved paths; the executable can differ from
+    // the 8.3 form of the temporary directory.
+    if (
+      !/REG_SZ\s+"[^"]+\\System32\\conhost\.exe" --headless ".+\\bin\\omw\.exe" serve --home "/u.test(
+        entry.stdout,
+      )
+    )
       throw Error(`unexpected Run key entry: ${entry.stdout}`);
     const running = await exec(bin, ["status"], options);
     if (!running.stdout.includes(version)) throw Error("service install did not start the daemon");
