@@ -25,9 +25,16 @@ await mkdir(root, { recursive: true });
 execFileSync("curl", ["-fsSL", "--retry", "3", asset.url, "-o", `${root}.zip`], {
   stdio: "inherit",
 });
-// Windows ships bsdtar, which reads zip archives; unzip is not on its PATH.
+// Windows ships bsdtar in System32, which reads zip archives. The GNU tar of
+// Git Bash, earlier on PATH, reads neither zip files nor drive letters.
 if (process.platform === "win32")
-  execFileSync("tar", ["-xf", `${root}.zip`, "-C", root], { stdio: "inherit" });
+  execFileSync(
+    join(process.env.SystemRoot, "System32", "tar.exe"),
+    ["-xf", `${root}.zip`, "-C", root],
+    {
+      stdio: "inherit",
+    },
+  );
 else execFileSync("unzip", ["-q", `${root}.zip`, "-d", root], { stdio: "inherit" });
 const binary = platform.startsWith("mac")
   ? `chrome-${platform}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`
