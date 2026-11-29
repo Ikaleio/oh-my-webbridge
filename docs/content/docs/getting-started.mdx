@@ -13,7 +13,7 @@ The wire protocol determines whether the extension and daemon can connect. Match
 To upgrade, install the matching native binary and browser store update. Restart the user service through its service manager (or run `omw stop` and `omw start` for a manually started daemon). Keep the existing configuration and pairing. Refresh the installed Skill from the same release's agent kit. Run `omw doctor` after reconnecting both browsers.
 
 - Chrome 156 or later, or Firefox 153 or later.
-- macOS or Linux, on the same computer as the browser.
+- macOS, Linux, Windows 10 22H2 or later, or Windows 11 (see [Windows](./windows.mdx)), on the same computer as the browser.
 - The install script needs `curl` and `tar`, or Windows PowerShell 5.1 or later. A `.tar.zst` release archive needs `zstd`.
 - Go 1.27.3, Node 24 and pnpm 11 to build from source.
 
@@ -54,7 +54,7 @@ curl -fsSL https://oh-my-webbridge.github.io/install.sh | bash -s -- --service
 & ([scriptblock]::Create((irm https://oh-my-webbridge.github.io/install.ps1))) -Service
 ```
 
-`OMW_VERSION` and `OMW_INSTALL_DIR` set the version and directory for both scripts. From Git Bash and WSL, `install.sh` installs the Windows `omw.exe`, because the browser runs on Windows; WSL also links `~/.local/bin/omw` to it.
+`OMW_VERSION` and `OMW_INSTALL_DIR` set the version and directory for both scripts. From Git Bash and WSL, `install.sh` installs the Windows `omw.exe`, because the browser runs on Windows; WSL also links `~/.local/bin/omw` to it. [Windows](./windows.mdx) covers shells, paths and the login entry.
 
 </Tab>
 <Tab value="Release archive">
@@ -172,17 +172,13 @@ Move the binary to the path you intend to keep, then run:
 omw service install
 ```
 
-On macOS the command writes `~/Library/LaunchAgents/app.oh-my-webbridge.plist` and loads it with `launchctl`. On Linux it writes `~/.config/systemd/user/oh-my-webbridge.service` and enables the unit with `systemctl --user`. The unit runs `omw serve` with the configuration directory used by the install command. Stop a daemon that `omw start` launched before installing the service, because the service starts its own. Stop the service through its manager:
+On macOS the command writes `~/Library/LaunchAgents/app.oh-my-webbridge.plist` and loads it with `launchctl`. On Linux it writes `~/.config/systemd/user/oh-my-webbridge.service` and enables the unit with `systemctl --user`. The unit runs `omw serve` with the configuration directory used by the install command. On Windows it writes the value `oh-my-webbridge` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; see [Start the daemon](./windows.mdx#start-the-daemon). Stop a daemon that `omw start` launched before installing the service, because the service starts its own. On every platform, remove the entry and stop the daemon with:
 
 ```sh
-launchctl bootout gui/$(id -u)/app.oh-my-webbridge
+omw service uninstall
 ```
 
-```sh
-systemctl --user disable --now oh-my-webbridge.service
-```
-
-`omw stop` asks a running daemon to exit and leaves tabs open. With the service installed, use the service manager so the daemon does not start again.
+`omw stop` asks a running daemon to exit and leaves tabs open. With the service installed, use `omw service uninstall` so the daemon does not start again.
 
 ## Install the agent skill
 
