@@ -160,7 +160,7 @@ export function renderNotes(plan, release) {
   lines.push(
     "### Downloads",
     "",
-    "Choose the native archive for macOS or Linux and your CPU. All release archives use `.tar.zst` with zstd level 3. Install zstd and verify `SHA256SUMS`, then extract with `zstd -dc archive.tar.zst | tar -xf - -C destination`. Load the extracted Chrome MV3 directory in Chrome. The agent kit includes the SDK and guide.",
+    "Choose the native archive for your operating system and CPU and verify it against `SHA256SUMS`. Windows archives are `.zip` files that hold `bin/omw.exe`. The other archives use `.tar.zst` with zstd level 3; extract them with `zstd -dc archive.tar.zst | tar -xf - -C destination`. Load the extracted Chrome MV3 directory in Chrome. The agent kit includes the SDK and guide.",
     "",
     `The release workflow submits \`omw-${release.newVersion}-chrome-mv3.zip\` to the Chrome Web Store and the unsigned add-on to addons.mozilla.org; each store publishes the version after its review.`,
     "",

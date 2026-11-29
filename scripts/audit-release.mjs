@@ -56,6 +56,26 @@ for (const os of ["darwin", "linux"])
         throw Error("wrong Mach-O architecture");
     });
   }
+// PE machine types from the PE format specification.
+for (const [arch, machine] of [
+  ["amd64", 0x8664],
+  ["arm64", 0xaa64],
+]) {
+  const entries = unzipSync(await readFile(join(root, `omw-${version}-windows-${arch}.zip`)));
+  const names = Object.keys(entries);
+  if (names.some((p) => p.startsWith("/") || p.includes("\\") || p.split("/").includes("..")))
+    throw Error("unsafe archive path");
+  if (!names.includes("licenses/coder-websocket.txt") || !names.includes("licenses/go.txt"))
+    throw Error("missing native license");
+  const binary = Buffer.from(entries["bin/omw.exe"] ?? []);
+  const header = binary.length > 0x40 ? binary.readUInt32LE(0x3c) : 0;
+  if (
+    binary.subarray(0, 2).toString() !== "MZ" ||
+    binary.subarray(header, header + 4).toString("binary") !== "PE\0\0" ||
+    binary.readUInt16LE(header + 4) !== machine
+  )
+    throw Error(`wrong PE architecture for windows-${arch}`);
+}
 const manifest = async (browser) =>
   JSON.parse(
     (
@@ -179,5 +199,5 @@ if (provenance.benchmarkIncluded) {
     throw Error(`${raw} results.json was not measured at ${commit}`);
 }
 console.log(
-  `Verified ${files.length} artifacts, four native architectures, Chrome and Firefox MV3, the Chrome Web Store package, the unsigned Firefox add-on, agent kit, provenance and ${provenance.benchmarkIncluded ? "benchmark data" : "no benchmark"} (${version})`,
+  `Verified ${files.length} artifacts, native archives for macOS, Linux and Windows on arm64 and amd64, Chrome and Firefox MV3, the Chrome Web Store package, the unsigned Firefox add-on, agent kit, provenance and ${provenance.benchmarkIncluded ? "benchmark data" : "no benchmark"} (${version})`,
 );

@@ -782,6 +782,26 @@ async function auditFixture(t, prefix) {
         "licenses",
       ]);
     }
+  // A minimal PE image: the MZ header points at a PE signature followed by
+  // the machine type.
+  for (const [arch, machine] of [
+    ["arm64", 0xaa64],
+    ["amd64", 0x8664],
+  ]) {
+    const binary = Buffer.alloc(0x80);
+    binary.write("MZ", 0, "latin1");
+    binary.writeUInt32LE(0x40, 0x3c);
+    binary.write("PE\0\0", 0x40, "latin1");
+    binary.writeUInt16LE(machine, 0x44);
+    await writeFile(
+      join(release, `omw-0.2.0-windows-${arch}.zip`),
+      zipSync({
+        "bin/omw.exe": binary,
+        "licenses/coder-websocket.txt": Buffer.from("license\n"),
+        "licenses/go.txt": Buffer.from("license\n"),
+      }),
+    );
+  }
   // The license texts and filter-source notices both extension archives carry.
   const notices = {
     "licenses/ghostery-MPL-2.0.txt": "license\n",
