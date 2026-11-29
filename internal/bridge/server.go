@@ -83,7 +83,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /status", s.status)
 	mux.HandleFunc("GET /ping", s.ping)
 	mux.HandleFunc("POST /pair", s.pair)
-	mux.HandleFunc("POST /enroll", s.enroll)
 	mux.HandleFunc("POST /pairing", s.startPairing)
 	mux.HandleFunc("GET /pairing", s.pairingState)
 	mux.HandleFunc("POST /command", s.command)
@@ -119,9 +118,9 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		origin := r.Header.Get("Origin")
-		// Extension pages reach /extension and /enroll, and /ping and /pair
-		// before they have a token. Every other caller sends no Origin.
-		extensionPath := r.URL.Path == "/extension" || r.URL.Path == "/enroll" || r.URL.Path == "/ping" || r.URL.Path == "/pair"
+		// Extension pages reach /extension, and /ping and /pair before they
+		// have a token. Every other caller sends no Origin.
+		extensionPath := r.URL.Path == "/extension" || r.URL.Path == "/ping" || r.URL.Path == "/pair"
 		if origin != "" && !(extensionPath && originBrowser(origin) != "") {
 			http.Error(w, "web origins are not allowed", 403)
 			return
@@ -151,8 +150,8 @@ func (s *Server) Handler() http.Handler {
 				}
 				encrypted = encrypted || protocol == ChannelSubprotocol
 			}
-			// An encrypted connection proves the token and an enrolled key in
-			// its handshake, so the token stays off the wire.
+			// An encrypted connection proves the token in its handshake, so
+			// the token stays off the wire.
 			if encrypted {
 				if originBrowser(origin) == "" {
 					http.Error(w, "extension origin required", 403)
@@ -370,6 +369,16 @@ func (s *Server) extension(w http.ResponseWriter, r *http.Request) {
 		s.Hub.rejectProtocol(browser, hello)
 		_ = c.Close(websocket.StatusPolicyViolation, fmt.Sprintf("protocol mismatch: daemon %s protocol %d", Version, Protocol))
 		return
+	}
+	// The hello opened, so the extension holds the token: record the key it
+	// enrolled in the handshake.
+	if seal != nil && seal.enroll != "" {
+		if err := s.Channel.Enroll(browser, seal.enroll); err != nil {
+			slog.Error("record an extension key", "browser", browser, "error", err)
+			_ = c.Close(websocket.StatusInternalError, "cannot save the extension key")
+			return
+		}
+		seal.enroll = ""
 	}
 	offer := 0
 	if seal == nil && s.Channel != nil {

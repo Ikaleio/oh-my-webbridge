@@ -139,29 +139,3 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonOut(w, 200, out)
 }
-
-// enroll records the static key of an extension that paired before
-// encryption existed. It requires the token, like the connection it upgrades.
-func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
-	browser := originBrowser(r.Header.Get("Origin"))
-	if browser == "" {
-		http.Error(w, "extension origin required", 403)
-		return
-	}
-	if s.Channel == nil {
-		jsonOut(w, 501, Reply{Error: &Fault{Code: "unsupported", Message: "this daemon has no channel keys"}})
-		return
-	}
-	var body struct {
-		Key string `json:"key"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil {
-		jsonOut(w, 400, Reply{Error: &Fault{Code: "invalid_request", Message: "expected {\"key\": \"...\"}"}})
-		return
-	}
-	if err := s.Channel.Enroll(browser, body.Key); err != nil {
-		jsonOut(w, 400, Reply{Error: &Fault{Code: "invalid_request", Message: err.Error()}})
-		return
-	}
-	jsonOut(w, 200, map[string]string{"key": s.Channel.Public()})
-}

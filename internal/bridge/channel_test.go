@@ -314,21 +314,9 @@ func TestPairingAndEnrollmentExchangeKeys(t *testing.T) {
 			t.Fatalf("channel.json mode %v, %v", info.Mode(), err)
 		}
 	}
-	// An extension paired before encryption enrolls with the token.
-	other, _ := ecdh.X25519().GenerateKey(rand.Reader)
-	body := `{"key":"` + b64.EncodeToString(other.PublicKey().Bytes()) + `"}`
-	if code := pairingCall(t, server, "POST", "/enroll", body, "", firefoxExtension, nil); code != 401 {
-		t.Fatalf("enroll without the token: HTTP %d", code)
-	}
-	if code := pairingCall(t, server, "POST", "/enroll", body, s.Config.Token, "", nil); code != 403 {
-		t.Fatalf("enroll without an extension origin: HTTP %d", code)
-	}
-	var enrolled map[string]string
-	if code := pairingCall(t, server, "POST", "/enroll", body, s.Config.Token, firefoxExtension, &enrolled); code != 200 || enrolled["key"] != keys.Public() {
-		t.Fatalf("enroll: HTTP %d %v", code, enrolled)
-	}
-	if got := keys.Fingerprints(); len(got[Chrome]) != 1 || len(got[Firefox]) != 1 {
-		t.Fatalf("fingerprints %v", got)
+	// Keys are enrolled by pairing or in the encrypted handshake only.
+	if code := pairingCall(t, server, "POST", "/enroll", `{"key":"`+key+`"}`, s.Config.Token, firefoxExtension, nil); code == 200 {
+		t.Fatal("an enroll endpoint answered")
 	}
 	for range maxPeerKeys + 2 {
 		extra, _ := ecdh.X25519().GenerateKey(rand.Reader)
@@ -338,6 +326,59 @@ func TestPairingAndEnrollmentExchangeKeys(t *testing.T) {
 	}
 	if got := keys.Fingerprints()[Chrome]; len(got) != maxPeerKeys || keys.enrolled(Chrome, key) {
 		t.Fatalf("kept %d Chrome keys, oldest enrolled %v", len(got), keys.enrolled(Chrome, key))
+	}
+}
+
+func TestHandshakeEnrollsAKeyOnceTheTokenIsProven(t *testing.T) {
+	s, server, _ := channelServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	enroll := func(token string, hello bool) (*ecdh.PrivateKey, *websocket.Conn, *sealer) {
+		static, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _, err := dialEncrypted(t, server, firefoxExtension)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seal, err := dialChannel(ctx, c, static, "", token, Firefox)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hello {
+			writeSealed(t, c, seal, Packet{Type: "hello", Protocol: Protocol, Browser: Firefox})
+		}
+		return static, c, seal
+	}
+	key := func(static *ecdh.PrivateKey) string { return b64.EncodeToString(static.PublicKey().Bytes()) }
+	// A wrong token fails the hello, and the key stays unknown.
+	static, c, _ := enroll(strings.Repeat("f", 64), true)
+	if reason := closedWith(t, c); reason != "invalid hello" || s.Channel.enrolled(Firefox, key(static)) {
+		t.Fatalf("closed with %q, enrolled %v", reason, s.Channel.enrolled(Firefox, key(static)))
+	}
+	// A handshake without a hello records nothing.
+	static, c, _ = enroll(s.Config.Token, false)
+	c.CloseNow()
+	time.Sleep(50 * time.Millisecond)
+	if s.Channel.enrolled(Firefox, key(static)) {
+		t.Fatal("enrolled a key before its hello")
+	}
+	// The token enrolls the key, and the daemon key in the reply matches.
+	static, c, seal := enroll(s.Config.Token, true)
+	if reply := readSealed(t, c, seal); reply.Type != "hello" || reply.Channel != 0 {
+		t.Fatalf("hello reply %+v", reply)
+	}
+	if !s.Channel.enrolled(Firefox, key(static)) {
+		t.Fatal("the key was not enrolled")
+	}
+	disconnect(t, s, c, Firefox)
+	c, _, err := dialEncrypted(t, server, firefoxExtension)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = dialChannel(ctx, c, static, s.Channel.Public(), s.Config.Token, Firefox); err != nil {
+		t.Fatalf("enrolled key: %v", err)
 	}
 }
 

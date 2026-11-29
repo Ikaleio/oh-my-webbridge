@@ -210,6 +210,11 @@ type handshake struct {
 	Key     string `json:"key"`
 	Static  string `json:"static,omitempty"`
 	Nonce   string `json:"nonce"`
+	// Enroll asks the daemon to record a new extension key. The daemon then
+	// sends its static key in Static, and records the extension key once the
+	// first sealed frame opens, which proves that the extension holds the
+	// token. An extension paired by token alone enrolls this way.
+	Enroll bool `json:"enroll,omitempty"`
 	// Reason explains a refused handshake before the daemon closes.
 	Reason string `json:"reason,omitempty"`
 }
@@ -223,6 +228,9 @@ type sealer struct {
 	sendSeq, recvSeq uint64
 	// Peer is the fingerprint of the extension's static key.
 	peer string
+	// enroll holds the extension's static key until the first frame from
+	// the extension opens and the daemon records the key.
+	enroll string
 }
 
 const (
@@ -352,7 +360,8 @@ func acceptChannel(ctx context.Context, c *websocket.Conn, keys *ChannelKeys, to
 	if nonce, err := b64.DecodeString(client.Nonce); err != nil || len(nonce) != 16 {
 		return nil, refuse("invalid handshake nonce")
 	}
-	if !keys.enrolled(browser, client.Static) {
+	known := keys.enrolled(browser, client.Static)
+	if !known && !client.Enroll {
 		return nil, refuse("unpaired key: the daemon has no record of this extension key; pair again with omw pair")
 	}
 	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -364,6 +373,9 @@ func acceptChannel(ctx context.Context, c *websocket.Conn, keys *ChannelKeys, to
 		return nil, refuse(err.Error())
 	}
 	server := handshake{Type: "handshake", Version: ChannelVersion, Key: b64.EncodeToString(eph.PublicKey().Bytes()), Nonce: randomNonce()}
+	if client.Enroll {
+		server.Static = keys.Public()
+	}
 	reply, err := json.Marshal(server)
 	if err != nil {
 		return nil, err
@@ -371,17 +383,22 @@ func acceptChannel(ctx context.Context, c *websocket.Conn, keys *ChannelKeys, to
 	if err = c.Write(ctx, websocket.MessageText, reply); err != nil {
 		return nil, err
 	}
-	return deriveSealer(token, browser, results, client, server, keys.Public(), false)
+	seal, err := deriveSealer(token, browser, results, client, server, keys.Public(), false)
+	if err == nil && !known {
+		seal.enroll = client.Static
+	}
+	return seal, err
 }
 
 // dialChannel runs the extension side of the handshake on c. Tests use it as
-// the extension; the extensions implement the same steps in bridge.ts.
+// the extension; the extensions implement the same steps in channel.ts. An
+// empty daemonKey enrolls static and takes the daemon key from the reply.
 func dialChannel(ctx context.Context, c *websocket.Conn, static *ecdh.PrivateKey, daemonKey, token, browser string) (*sealer, error) {
 	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	client := handshake{Type: "handshake", Version: ChannelVersion, Key: b64.EncodeToString(eph.PublicKey().Bytes()), Static: b64.EncodeToString(static.PublicKey().Bytes()), Nonce: randomNonce()}
+	client := handshake{Type: "handshake", Version: ChannelVersion, Key: b64.EncodeToString(eph.PublicKey().Bytes()), Static: b64.EncodeToString(static.PublicKey().Bytes()), Nonce: randomNonce(), Enroll: daemonKey == ""}
 	data, err := json.Marshal(client)
 	if err != nil {
 		return nil, err
@@ -399,6 +416,9 @@ func dialChannel(ctx context.Context, c *websocket.Conn, static *ecdh.PrivateKey
 	}
 	if server.Reason != "" {
 		return nil, errors.New(server.Reason)
+	}
+	if daemonKey == "" {
+		daemonKey = server.Static
 	}
 	serverEph, err := parsePublic(server.Key)
 	if err != nil {

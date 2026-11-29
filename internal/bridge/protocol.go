@@ -47,7 +47,8 @@ type Packet struct {
 	DaemonVersion    string   `json:"daemonVersion,omitempty"`
 	Sessions         []string `json:"sessions,omitempty"`
 	// Channel in the daemon's hello on an unencrypted connection is the
-	// channel version it accepts; the extension then enrolls a key.
+	// channel version it accepts; the extension then reconnects encrypted and
+	// enrolls a key in the handshake.
 	Channel int `json:"channel,omitempty"`
 }
 
