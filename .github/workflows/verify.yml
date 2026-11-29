@@ -52,3 +52,28 @@ jobs:
             dist/extension-firefox.sha256.json
             dist/extension/filter-report.json
           retention-days: 7
+  # Windows on x64 and on Arm: the Go suites, the native binary and a Chrome
+  # session driven through omw.exe. Steps run in Git Bash, the shell the
+  # Windows guide recommends next to WSL2.
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+      - uses: ./.github/actions/setup
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -trimpath -ldflags='-s -w' -o dist/omw.exe ./cmd/omw
+      - run: pnpm run build
+      - run: node scripts/install-test-chrome.mjs
+      - run: node --test tests/e2e-native.test.mjs

@@ -50,20 +50,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Windows archives are zip files and the Firefox add-on check runs on
+      # macOS and Linux, so Windows needs neither zstd nor Firefox.
       - name: Ensure zstd is available
+        if: runner.os != 'Windows'
         run: bash scripts/ensure-zstd.sh
       - name: Ensure gpg is available
+        if: runner.os != 'Windows'
         run: |
           if ! command -v gpg >/dev/null; then
             if [ "$RUNNER_OS" = macOS ]; then brew install gnupg; else sudo apt-get install -y gnupg; fi
           fi
       - uses: ./.github/actions/setup
-      - run: node scripts/install-test-firefox.mjs
+      - if: runner.os != 'Windows'
+        run: node scripts/install-test-firefox.mjs
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: ${{ needs.package.outputs.artifact }}

@@ -4,33 +4,36 @@ icon: Terminal
 description: omw daemon 與命令列用戶端的指令。
 ---
 
-`omw` 是 Go daemon，也是它的命令列用戶端。它監聽 `127.0.0.1:17373`，沒有選項可以綁定其他位址或網路介面。`serve` 與 `start` 執行 daemon。`stop`、`status`、`doctor`、`pair` 與 `call` 需要已在執行中的 daemon。`connection`、`skill`、`install-skill`、`service install`、`version` 與 `help` 不需要 daemon。
+`omw` 是 Go daemon，也是它的命令列用戶端。它監聽 `127.0.0.1:17373`，沒有選項可以綁定其他位址或網路介面。`serve` 與 `start` 執行 daemon。`stop`、`status`、`doctor`、`pair` 與 `call` 需要已在執行中的 daemon。`connection`、`skill`、`install-skill`、`service install`、`service uninstall`、`version` 與 `help` 不需要 daemon。
 
-| 指令                  | 用途                                               |
-| --------------------- | -------------------------------------------------- |
-| `omw serve`           | 在前景執行 daemon。                                |
-| `omw start`           | 啟動背景 daemon；daemon 已在執行時也可以安全執行。 |
-| `omw stop`            | 停止 daemon，並保持分頁開啟。                      |
-| `omw status`          | 印出 daemon 狀態，以及每個瀏覽器一行的狀態。       |
-| `omw doctor`          | 與 `status` 相同，另外印出組態檔路徑。             |
-| `omw pair`            | 印出瀏覽器擴充功能的配對碼。                       |
-| `omw connection`      | 印出端點、token 與協定版本。                       |
-| `omw call`            | 對工作階段送出一個動作。                           |
-| `omw service install` | 安裝 launchd 或 systemd 使用者服務。               |
-| `omw install-skill`   | 把內附的 Agent 指南寫入指定目錄之下。              |
-| `omw skill`           | 印出內附的 Agent 指南。                            |
-| `omw version`         | 印出 daemon 版本。                                 |
-| `omw help`            | 印出指令清單。                                     |
+| 指令                    | 用途                                               |
+| ----------------------- | -------------------------------------------------- |
+| `omw serve`             | 在前景執行 daemon。                                |
+| `omw start`             | 啟動背景 daemon；daemon 已在執行時也可以安全執行。 |
+| `omw stop`              | 停止 daemon，並保持分頁開啟。                      |
+| `omw status`            | 印出 daemon 狀態，以及每個瀏覽器一行的狀態。       |
+| `omw doctor`            | 與 `status` 相同，另外印出組態檔路徑。             |
+| `omw pair`              | 印出瀏覽器擴充功能的配對碼。                       |
+| `omw connection`        | 印出端點、token 與協定版本。                       |
+| `omw call`              | 對工作階段送出一個動作。                           |
+| `omw service install`   | 登入時啟動 daemon，並立即啟動。                    |
+| `omw service uninstall` | 移除登入項目並停止 daemon。                        |
+| `omw install-skill`     | 把內附的 Agent 指南寫入指定目錄之下。              |
+| `omw skill`             | 印出內附的 Agent 指南。                            |
+| `omw version`           | 印出 daemon 版本。                                 |
+| `omw help`              | 印出指令清單。                                     |
 
 每個指令成功時以狀態碼 0 結束。失敗時，指令把 `omw: ` 與錯誤訊息印到 stderr，然後以狀態碼 1 結束。
 
 ## serve [#serve]
 
 ```sh
-omw serve [--cdp ws://127.0.0.1:9222/devtools/browser/...]
+omw serve [--cdp ws://127.0.0.1:9222/devtools/browser/...] [--home DIR]
 ```
 
-在前景執行 daemon，直到收到 SIGINT 或 SIGTERM。監聽位址固定為 `127.0.0.1:17373`。如果 `config.json` 指定了其他位址，daemon 會拒絕啟動。
+在前景執行 daemon，直到收到 SIGINT 或 SIGTERM（Windows 上為 Ctrl+C）。監聽位址固定為 `127.0.0.1:17373`。如果 `config.json` 指定了其他位址，daemon 會拒絕啟動。
+
+`--home` 與 `OMW_HOME` 一樣指定組態目錄，並優先於它。Windows 登入項目使用這個旗標，因為 Run 機碼的值無法設定環境變數。
 
 `--cdp` 讓 daemon 指向一個已啟用遠端偵錯的 Chrome 瀏覽器端點。URL 必須以 `ws://` 或 `wss://` 開頭，並帶有主機。使用這個旗標時，`/devtools/browser` 會代理該端點；請見 [CDP](./cdp.mdx#native-mode)。
 
@@ -42,7 +45,7 @@ omw serve [--cdp ws://127.0.0.1:9222/devtools/browser/...]
 omw start
 ```
 
-在新的工作階段中啟動 `omw serve`，與終端機分離，並把 `OMW_HOME` 設為組態目錄。輸出寫入該目錄中的 `daemon.log`。每次啟動都會清空該檔案。指令會等待約兩秒，讓 daemon 回應 `/status`。
+在新的工作階段中啟動 `omw serve`，與終端機分離，並把 `OMW_HOME` 設為組態目錄。Windows 上的 daemon 沒有主控台視窗，並離開終端機或 SSH 工作階段的作業物件，所以關閉兩者都不會停止它。輸出寫入該目錄中的 `daemon.log`。每次啟動都會清空該檔案。指令會等待約兩秒，讓 daemon 回應 `/status`。
 
 成功時印出 `started`；daemon 已在連接埠上回應時，印出 `already running`。當其他行程佔用連接埠，或 token 不符時，指令回報連接埠或憑證不符，並以狀態碼 1 結束。新的 daemon 在這段時間內沒有回應時，指令會印出 `daemon.log` 的內容。
 
@@ -137,20 +140,24 @@ omw call --timeout-ms 5000 research wait '{"selector":"#done"}'
 
 用戶端最多等待 125 秒。回覆照 daemon 送出的內容印出。HTTP 狀態碼為 400 或以上時，指令在印出回覆後以狀態碼 1 結束。
 
-## service install [#service-install]
+## service install 與 uninstall [#service-install-and-uninstall]
 
 ```sh
 omw service install
+omw service uninstall
 ```
 
-安裝使用者服務，在登入時執行 `omw serve`，並把 `OMW_HOME` 設為指令所用的組態目錄。
+`service install` 登錄一個登入項目，以指令所用的組態目錄執行 `omw serve`，並立即啟動 daemon。再次安裝會取代該項目。請先停止由 `omw start` 啟動的 daemon，因為登入項目會啟動自己的 daemon。
 
-| 平台  | 檔案                                               | 啟用方式                                                                                       |
-| ----- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| macOS | `~/Library/LaunchAgents/app.oh-my-webbridge.plist` | `launchctl bootstrap gui/$UID`                                                                 |
-| Linux | `~/.config/systemd/user/oh-my-webbridge.service`   | `systemctl --user daemon-reload`，然後 `systemctl --user enable --now oh-my-webbridge.service` |
+| 平台    | 項目                                                                           | 啟用方式                                                                                       |
+| ------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| macOS   | `~/Library/LaunchAgents/app.oh-my-webbridge.plist`                             | 先以 `launchctl bootout` 卸載已載入的項目，再執行 `launchctl bootstrap gui/$UID`               |
+| Linux   | `~/.config/systemd/user/oh-my-webbridge.service`                               | `systemctl --user daemon-reload`，然後 `systemctl --user enable --now oh-my-webbridge.service` |
+| Windows | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `oh-my-webbridge` 值 | 下次登入時生效；指令也會執行 `omw start`                                                       |
 
-服務讓 daemon 持續執行：macOS 使用 `KeepAlive`，Linux 使用 `Restart=on-failure`，延遲 3 秒。macOS 會捨棄輸出；systemd 單元保留預設的 journal。
+macOS 與 Linux 的服務讓 daemon 持續執行：macOS 使用 `KeepAlive`，Linux 使用 `Restart=on-failure`，延遲 3 秒。macOS 會捨棄輸出；systemd 單元保留預設的 journal。Windows 項目執行 `"C:\Windows\System32\conhost.exe" --headless "PATH\omw.exe" serve --home "DIR"`（使用本機的 Windows 目錄），所以登入時不會開啟主控台視窗，也不需要系統管理員權限。指令以 `REG_SZ` 儲存，路徑都已解析。
+
+`service uninstall` 移除該項目。在 macOS 與 Linux 上由服務管理員停止 daemon；在 Windows 上，指令會要求執行中的 daemon 結束，並印出 `stopped`。沒有安裝項目時，指令以狀態 1 結束。
 
 ## install-skill 與 skill [#install-skill-and-skill]
 
@@ -186,8 +193,9 @@ omw help
 1. `OMW_HOME`（有設定時）。
 2. macOS：`~/Library/Application Support/oh-my-webbridge`。
 3. Linux：`$XDG_CONFIG_HOME/oh-my-webbridge`；`XDG_CONFIG_HOME` 未設定時為 `~/.config/oh-my-webbridge`。
+4. Windows：`%AppData%\oh-my-webbridge`，例如 `C:\Users\NAME\AppData\Roaming\oh-my-webbridge`。
 
-CLI、daemon、使用者服務與 [SDK](./sdk.mdx) 都讀取同一個目錄。每個讀取組態的指令，在目錄不存在時都會以 0700 權限建立它。
+CLI、daemon、使用者服務與 [SDK](./sdk.mdx) 都讀取同一個目錄。每個讀取組態的指令，在目錄不存在時都會以 0700 權限建立它。Windows 上的檔案權限沒有作用；目錄透過使用者設定檔的存取控制清單保持私密。
 
 | 檔案            | 內容                                                                                         |
 | --------------- | -------------------------------------------------------------------------------------------- |

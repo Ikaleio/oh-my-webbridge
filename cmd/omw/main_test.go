@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,24 @@ func TestPrintResponseKeepsStdoutAndReportsFaultCode(t *testing.T) {
 		}
 		if out.String() != tc.body {
 			t.Errorf("HTTP %d: response body changed", tc.status)
+		}
+	}
+}
+
+func TestParseServe(t *testing.T) {
+	options, err := parseServe([]string{"--cdp", "ws://127.0.0.1:9222/devtools/browser/x", "--home", "relative"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !options.cdpSet || options.cdp != "ws://127.0.0.1:9222/devtools/browser/x" || !filepath.IsAbs(options.home) || filepath.Base(options.home) != "relative" {
+		t.Fatalf("options %+v", options)
+	}
+	if options, err = parseServe(nil); err != nil || options.cdpSet || options.home != "" {
+		t.Fatalf("no flags: %+v, %v", options, err)
+	}
+	for _, args := range [][]string{{"--cdp", ""}, {"--cdp", "http://127.0.0.1:9222"}, {"extra"}, {"--port", "1"}} {
+		if _, err := parseServe(args); err == nil {
+			t.Errorf("%q: accepted", args)
 		}
 	}
 }

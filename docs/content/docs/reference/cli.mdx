@@ -4,33 +4,36 @@ icon: Terminal
 description: Commands of the omw daemon and command line client.
 ---
 
-`omw` is the Go daemon and its command line client. It listens on `127.0.0.1:17373` and has no option to bind another address or a network interface. `serve` and `start` run the daemon. `stop`, `status`, `doctor`, `pair` and `call` need one already running. `connection`, `skill`, `install-skill`, `service install`, `version` and `help` work without it.
+`omw` is the Go daemon and its command line client. It listens on `127.0.0.1:17373` and has no option to bind another address or a network interface. `serve` and `start` run the daemon. `stop`, `status`, `doctor`, `pair` and `call` need one already running. `connection`, `skill`, `install-skill`, `service install`, `service uninstall`, `version` and `help` work without it.
 
-| Command               | Purpose                                                     |
-| --------------------- | ----------------------------------------------------------- |
-| `omw serve`           | Run the daemon in the foreground.                           |
-| `omw start`           | Start a background daemon; safe to run when one is running. |
-| `omw stop`            | Stop the daemon and leave tabs open.                        |
-| `omw status`          | Print the daemon status and one line per browser.           |
-| `omw doctor`          | Same as `status`, plus the configuration path.              |
-| `omw pair`            | Print a pairing code for a browser extension.               |
-| `omw connection`      | Print the endpoint, token and protocol version.             |
-| `omw call`            | Send one action to a session.                               |
-| `omw service install` | Install a launchd or systemd user service.                  |
-| `omw install-skill`   | Write the bundled agent guide below a directory.            |
-| `omw skill`           | Print the bundled agent guide.                              |
-| `omw version`         | Print the daemon version.                                   |
-| `omw help`            | Print the command list.                                     |
+| Command                 | Purpose                                                     |
+| ----------------------- | ----------------------------------------------------------- |
+| `omw serve`             | Run the daemon in the foreground.                           |
+| `omw start`             | Start a background daemon; safe to run when one is running. |
+| `omw stop`              | Stop the daemon and leave tabs open.                        |
+| `omw status`            | Print the daemon status and one line per browser.           |
+| `omw doctor`            | Same as `status`, plus the configuration path.              |
+| `omw pair`              | Print a pairing code for a browser extension.               |
+| `omw connection`        | Print the endpoint, token and protocol version.             |
+| `omw call`              | Send one action to a session.                               |
+| `omw service install`   | Start the daemon at login and start it now.                 |
+| `omw service uninstall` | Remove the login entry and stop the daemon.                 |
+| `omw install-skill`     | Write the bundled agent guide below a directory.            |
+| `omw skill`             | Print the bundled agent guide.                              |
+| `omw version`           | Print the daemon version.                                   |
+| `omw help`              | Print the command list.                                     |
 
 Every command exits with status 0 on success. On failure it prints `omw: ` and the error to stderr, then exits with status 1.
 
 ## serve
 
 ```sh
-omw serve [--cdp ws://127.0.0.1:9222/devtools/browser/...]
+omw serve [--cdp ws://127.0.0.1:9222/devtools/browser/...] [--home DIR]
 ```
 
-Runs the daemon in the foreground until SIGINT or SIGTERM. The listener is fixed at `127.0.0.1:17373`. If `config.json` names another address, the daemon refuses to start.
+Runs the daemon in the foreground until SIGINT or SIGTERM (Ctrl+C on Windows). The listener is fixed at `127.0.0.1:17373`. If `config.json` names another address, the daemon refuses to start.
+
+`--home` selects the configuration directory like `OMW_HOME` and takes precedence over it. The Windows login entry uses it, because a Run key value cannot set environment variables.
 
 `--cdp` points the daemon at a Chrome browser endpoint already running with remote debugging. The URL must start with `ws://` or `wss://` and carry a host. With this flag, `/devtools/browser` proxies that endpoint; see [CDP](./cdp.mdx#native-mode).
 
@@ -42,7 +45,7 @@ The endpoint is not written to `config.json`. A `cdp` field already present in t
 omw start
 ```
 
-Starts `omw serve` in a new session, detached from the terminal, with `OMW_HOME` set to the configuration directory. Output goes to `daemon.log` in that directory. The file is emptied on every start. The command waits about two seconds for the daemon to answer `/status`.
+Starts `omw serve` in a new session, detached from the terminal, with `OMW_HOME` set to the configuration directory. On Windows the daemon has no console window and leaves the job of the terminal or SSH session, so closing either does not stop it. Output goes to `daemon.log` in that directory. The file is emptied on every start. The command waits about two seconds for the daemon to answer `/status`.
 
 It prints `started` on success and `already running` when the daemon answers on the port. When another process holds the port, or the token does not match, it reports a port or credential mismatch and exits with status 1. When the new daemon does not answer in that window, it prints the contents of `daemon.log`.
 
@@ -137,20 +140,24 @@ Flags come before the session name. Put `--` before a session name that starts w
 
 The client waits up to 125 seconds. The reply is printed as the daemon sends it. An HTTP status of 400 or above makes the command exit with status 1 after printing the reply.
 
-## service install
+## service install and uninstall
 
 ```sh
 omw service install
+omw service uninstall
 ```
 
-Installs a user service that runs `omw serve` at login, with `OMW_HOME` set to the configuration directory the command used.
+`service install` registers a login entry that runs `omw serve` with the configuration directory the command used, and starts the daemon now. Installing again replaces the entry. Stop a daemon that `omw start` launched first, because the entry starts its own.
 
-| Platform | File                                               | Activation                                                                                     |
-| -------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| macOS    | `~/Library/LaunchAgents/app.oh-my-webbridge.plist` | `launchctl bootstrap gui/$UID`                                                                 |
-| Linux    | `~/.config/systemd/user/oh-my-webbridge.service`   | `systemctl --user daemon-reload`, then `systemctl --user enable --now oh-my-webbridge.service` |
+| Platform | Entry                                                                              | Activation                                                                                     |
+| -------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| macOS    | `~/Library/LaunchAgents/app.oh-my-webbridge.plist`                                 | `launchctl bootstrap gui/$UID`, after `launchctl bootout` of a loaded entry                    |
+| Linux    | `~/.config/systemd/user/oh-my-webbridge.service`                                   | `systemctl --user daemon-reload`, then `systemctl --user enable --now oh-my-webbridge.service` |
+| Windows  | `oh-my-webbridge` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | Applies at the next login; the command also runs `omw start`                                   |
 
-The service keeps the daemon running: `KeepAlive` on macOS, `Restart=on-failure` with a 3 second delay on Linux. Output is discarded on macOS; the systemd unit keeps the default journal.
+The macOS and Linux services keep the daemon running: `KeepAlive` on macOS, `Restart=on-failure` with a 3 second delay on Linux. Output is discarded on macOS; the systemd unit keeps the default journal. The Windows entry runs `"C:\Windows\System32\conhost.exe" --headless "PATH\omw.exe" serve --home "DIR"`, with the Windows directory of the machine, so no console window opens at login, and it needs no administrator rights. The command is stored as `REG_SZ` with resolved paths.
+
+`service uninstall` removes the entry. On macOS and Linux the service manager stops the daemon; on Windows the command asks a running daemon to exit and prints `stopped`. It exits with status 1 when no entry is installed.
 
 ## install-skill and skill
 
@@ -186,8 +193,9 @@ The directory is resolved in this order:
 1. `OMW_HOME`, when set.
 2. macOS: `~/Library/Application Support/oh-my-webbridge`.
 3. Linux: `$XDG_CONFIG_HOME/oh-my-webbridge`, or `~/.config/oh-my-webbridge` when `XDG_CONFIG_HOME` is unset.
+4. Windows: `%AppData%\oh-my-webbridge`, such as `C:\Users\NAME\AppData\Roaming\oh-my-webbridge`.
 
-The CLI, the daemon, the user service and the [SDK](./sdk.mdx) all read the same directory. Every command that reads the configuration creates it with mode 0700 when it is missing.
+The CLI, the daemon, the user service and the [SDK](./sdk.mdx) all read the same directory. Every command that reads the configuration creates it with mode 0700 when it is missing. On Windows the file modes have no effect; the directory is private through the access control list of the user profile.
 
 | File            | Contents                                                                                                     |
 | --------------- | ------------------------------------------------------------------------------------------------------------ |

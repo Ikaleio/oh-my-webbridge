@@ -12,9 +12,9 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -39,7 +39,8 @@ func run(args []string) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
 		fmt.Println("oh-my-webbridge " + bridge.Version + `
 
-omw serve [--cdp ws://127.0.0.1:9222/devtools/browser/...]  foreground daemon
+omw serve [--cdp ws://127.0.0.1:9222/devtools/browser/...] [--home DIR]
+                                foreground daemon
 omw start                       start a background daemon (idempotent)
 omw stop                        stop this daemon gracefully; leaves tabs open
 omw status | doctor             authenticated diagnostics, one line per browser on stderr
@@ -47,7 +48,9 @@ omw pair                        show a one-time code that pairs a browser extens
 omw connection                  print the private token for the extension
 omw call [--browser chrome|firefox] [--timeout-ms N] SESSION ACTION [JSON|-]
                                 run one action (read JSON from stdin with -)
-omw service install             install a launchd/systemd user service
+omw service install             start the daemon at login (launchd, systemd or the
+                                Windows Run key) and start it now
+omw service uninstall           remove the login entry and stop the daemon
 omw skill                       print the bundled agent guide
 omw install-skill [--refresh] DIRECTORY  install the guide and offline references
 
@@ -66,6 +69,20 @@ fixed at 127.0.0.1:17373; no network-facing bind is supported.`)
 		}
 		return skills.Install(flags.Arg(0), *refresh)
 	}
+	var options serveOptions
+	if args[0] == "serve" {
+		var err error
+		if options, err = parseServe(args[1:]); err != nil {
+			return err
+		}
+		// --home selects the configuration directory like OMW_HOME, for login
+		// entries that cannot set environment variables (the Windows Run key).
+		if options.home != "" {
+			if err = os.Setenv("OMW_HOME", options.home); err != nil {
+				return err
+			}
+		}
+	}
 	c, err := config.Load()
 	if err != nil {
 		return err
@@ -75,15 +92,8 @@ fixed at 127.0.0.1:17373; no network-facing bind is supported.`)
 		fmt.Print(skills.Guide)
 		return nil
 	case "serve":
-		if len(args) > 1 {
-			if len(args) != 3 || args[1] != "--cdp" {
-				return errors.New("usage: omw serve [--cdp ws://...]")
-			}
-			// An empty --cdp is an error here; serve reads "" as no endpoint.
-			if _, err = bridge.ParseCDP(args[2]); err != nil {
-				return err
-			}
-			c.CDP = args[2]
+		if options.cdpSet {
+			c.CDP = options.cdp
 		}
 		return serve(c)
 	case "pair":
@@ -110,13 +120,69 @@ fixed at 127.0.0.1:17373; no network-facing bind is supported.`)
 		}
 		return request(c, "POST", "/command", body)
 	case "service":
-		if len(args) == 2 && args[1] == "install" {
-			return service.Install(c.Dir)
+		switch {
+		case len(args) == 2 && args[1] == "install":
+			if err := service.Install(c.Dir); err != nil {
+				return err
+			}
+			// launchd and systemd start the daemon when they load the entry;
+			// the Run key only applies at the next login.
+			if runtime.GOOS == "windows" {
+				return start(c)
+			}
+			return nil
+		case len(args) == 2 && args[1] == "uninstall":
+			if err := service.Uninstall(); err != nil {
+				return err
+			}
+			// Removing the Run key leaves a running daemon in place.
+			if runtime.GOOS == "windows" {
+				return stopIfRunning(c)
+			}
+			return nil
 		}
-		return errors.New("usage: omw service install")
+		return errors.New("usage: omw service install | omw service uninstall")
 	default:
 		return fmt.Errorf("unknown command %q; run omw help", args[0])
 	}
+}
+
+const serveUsage = "usage: omw serve [--cdp ws://...] [--home DIR]"
+
+type serveOptions struct {
+	cdp    string
+	cdpSet bool
+	home   string
+}
+
+// parseServe reads the flags of omw serve. An empty --cdp is an error here;
+// serve reads "" in config.json as no endpoint.
+func parseServe(args []string) (serveOptions, error) {
+	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var options serveOptions
+	flags.StringVar(&options.cdp, "cdp", "", "")
+	flags.StringVar(&options.home, "home", "", "")
+	if err := flags.Parse(args); err != nil {
+		return options, fmt.Errorf("%w; %s", err, serveUsage)
+	}
+	if flags.NArg() != 0 {
+		return options, errors.New(serveUsage)
+	}
+	flags.Visit(func(f *flag.Flag) { options.cdpSet = options.cdpSet || f.Name == "cdp" })
+	if options.cdpSet {
+		if _, err := bridge.ParseCDP(options.cdp); err != nil {
+			return options, err
+		}
+	}
+	if options.home != "" {
+		home, err := filepath.Abs(options.home)
+		if err != nil {
+			return options, err
+		}
+		options.home = home
+	}
+	return options, nil
 }
 
 const callUsage = "usage: omw call [--browser chrome|firefox] [--timeout-ms N] SESSION ACTION [JSON|-]"
@@ -360,6 +426,21 @@ func serve(c config.Config) error {
 	}
 	return err
 }
+
+// stopIfRunning asks a running daemon to exit; no daemon is not an error.
+func stopIfRunning(c config.Config) error {
+	res, err := clientRequest(c, "POST", "/shutdown", nil)
+	if err != nil {
+		return nil
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return fmt.Errorf("stop the daemon: HTTP %d", res.StatusCode)
+	}
+	fmt.Println("stopped")
+	return nil
+}
+
 func start(c config.Config) error {
 	res, err := clientRequest(c, "GET", "/status", nil)
 	if err == nil {
@@ -380,16 +461,11 @@ func start(c config.Config) error {
 		return err
 	}
 	defer log.Close()
-	cmd := exec.Command(exe, "serve")
-	cmd.Stdout = log
-	cmd.Stderr = log
-	cmd.Stdin = nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Env = append(os.Environ(), "OMW_HOME="+c.Dir)
-	if err = cmd.Start(); err != nil {
+	process, err := detach(exe, []string{"serve"}, append(os.Environ(), "OMW_HOME="+c.Dir), log)
+	if err != nil {
 		return err
 	}
-	_ = cmd.Process.Release()
+	_ = process.Release()
 	for range 40 {
 		time.Sleep(50 * time.Millisecond)
 		res, err = clientRequest(c, "GET", "/status", nil)

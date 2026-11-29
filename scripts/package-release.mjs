@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, cp, rm, readFile, writeFile, readdir } from "node:fs/promises";
-import { resolve, join, relative } from "node:path";
+import { mkdir, cp, rm, readFile, writeFile, readdir, stat } from "node:fs/promises";
+import { resolve, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { zipSync } from "fflate";
 import { packTarZst } from "./archive.mjs";
@@ -23,9 +23,30 @@ await cp(join(module.Dir, "LICENSE.txt"), join(staging, "licenses", "coder-webso
 await cp(join(goRoot, "LICENSE"), join(staging, "licenses", "go.txt"));
 for (const file of ["README.md", "LICENSE", "NOTICE", "THIRD_PARTY.md"])
   await cp(file, join(staging, file));
-await mkdir(join(staging, "bin"), { recursive: true });
-for (const GOOS of ["darwin", "linux"])
+// Zip entries use "/" separators on every platform and are sorted for a
+// stable listing.
+async function zipDirectory(source, target, entries = ["."]) {
+  const files = {};
+  for (const top of entries) {
+    const path = join(source, top);
+    const names = (await stat(path)).isDirectory()
+      ? (await readdir(path, { recursive: true, withFileTypes: true }))
+          .filter((e) => e.isFile())
+          .map((e) => relative(source, join(e.parentPath, e.name)))
+      : [top];
+    for (const name of names) files[name.split(sep).join("/")] = await readFile(join(source, name));
+  }
+  const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
+  await writeFile(target, zipSync(sorted));
+}
+const nativeEntries = ["bin", "licenses", "README.md", "LICENSE", "NOTICE", "THIRD_PARTY.md"];
+// macOS and Linux archives hold bin/omw; Windows archives are zip files, which
+// Windows extracts without extra tools, and hold bin/omw.exe.
+for (const GOOS of ["darwin", "linux", "windows"])
   for (const GOARCH of ["arm64", "amd64"]) {
+    await rm(join(staging, "bin"), { recursive: true, force: true });
+    await mkdir(join(staging, "bin"), { recursive: true });
+    const binary = GOOS === "windows" ? "omw.exe" : "omw";
     await exec(
       "go",
       [
@@ -34,32 +55,20 @@ for (const GOOS of ["darwin", "linux"])
         "-buildvcs=false",
         "-ldflags=-s -w",
         "-o",
-        join(staging, "bin", "omw"),
+        join(staging, "bin", binary),
         "./cmd/omw",
       ],
       { env: { ...process.env, CGO_ENABLED: "0", GOOS, GOARCH } },
     );
-    await packTarZst(join(directory, `omw-${version}-${GOOS}-${GOARCH}.tar.zst`), staging, [
-      "bin",
-      "licenses",
-      "README.md",
-      "LICENSE",
-      "NOTICE",
-      "THIRD_PARTY.md",
-    ]);
+    const name = `omw-${version}-${GOOS}-${GOARCH}`;
+    if (GOOS === "windows")
+      await zipDirectory(staging, join(directory, `${name}.zip`), nativeEntries);
+    else await packTarZst(join(directory, `${name}.tar.zst`), staging, nativeEntries);
   }
+await rm(join(staging, "bin"), { recursive: true, force: true });
 // The store packages keep manifest.json at the archive root, the layout the
-// Chrome Web Store, Firefox and AMO signing read. Entries are sorted for a
-// stable listing.
-async function zipExtension(source, target) {
-  const files = {};
-  for (const entry of (await readdir(source, { recursive: true, withFileTypes: true }))
-    .filter((e) => e.isFile())
-    .map((e) => relative(source, join(e.parentPath, e.name)))
-    .sort((a, b) => a.localeCompare(b)))
-    files[entry] = await readFile(join(source, entry));
-  await writeFile(target, zipSync(files));
-}
+// Chrome Web Store, Firefox and AMO signing read.
+const zipExtension = (source, target) => zipDirectory(source, target);
 const chrome = "dist/extension";
 await packTarZst(join(directory, `omw-${version}-chrome-mv3.tar.zst`), chrome, ["."]);
 await zipExtension(chrome, join(directory, `omw-${version}-chrome-mv3.zip`));

@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	docs "github.com/oh-my-webbridge/oh-my-webbridge/docs/content/docs"
 )
@@ -33,15 +32,12 @@ func Install(parent string, refresh bool) error {
 		return os.Rename(stage, target)
 	}
 	// Serialize refreshes across CLI processes without adding a file to the
-	// installed Skill. Closing the directory also releases its advisory lock.
-	lock, err := os.Open(parent)
+	// installed Skill.
+	unlock, err := lockParent(parent)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
+	defer unlock()
 	if err := os.Rename(stage, target); err == nil {
 		return nil
 	}

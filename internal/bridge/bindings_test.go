@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -47,7 +48,8 @@ func TestBindingsRecordIsPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	// Windows keeps the record private through the ACL of the user profile.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("bindings record mode %v", info.Mode().Perm())
 	}
 	if got := savedBindings(t, dir); len(got) != 2 || got["fx"] != Firefox || got["fx2"] != Firefox {
@@ -132,6 +134,9 @@ func TestUnusableBindingsRecordIsIgnored(t *testing.T) {
 
 // A record that cannot be written is logged; routing keeps the binding.
 func TestBindingsWriteFailureKeepsRouting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores the write bits of a directory")
+	}
 	logs := captureLogs(t)
 	dir := t.TempDir()
 	s, server := newServerIn(t, dir)
