@@ -13,7 +13,7 @@ Chrome 與 Firefox 可以並行使用，且各自獨立配對。
 更新時請安裝對應的 daemon 執行檔與瀏覽器商店版本。透過服務管理員重新啟動使用者服務；手動啟動的 daemon 可用 `omw stop` 和 `omw start` 重新啟動。保留設定和配對，並從同一發行版本的 agent kit 更新 Skill。兩個瀏覽器重新連線後，執行 `omw doctor` 確認。
 
 - Chrome 156 或更新版本，或 Firefox 153 或更新版本。
-- macOS 或 Linux，且與瀏覽器在同一台電腦上。
+- macOS、Linux、Windows 10 22H2 以上版本或 Windows 11（見 [Windows](./windows.mdx)），且與瀏覽器在同一台電腦上。
 - 安裝指令碼需要 `curl` 與 `tar`，或 Windows PowerShell 5.1 以上版本。解開 `.tar.zst` 發行版本封存檔需要 `zstd`。
 - 從原始碼建置需要 Go 1.27.3、Node 24 與 pnpm 11。
 
@@ -54,7 +54,7 @@ curl -fsSL https://oh-my-webbridge.github.io/install.sh | bash -s -- --service
 & ([scriptblock]::Create((irm https://oh-my-webbridge.github.io/install.ps1))) -Service
 ```
 
-兩個指令碼都以 `OMW_VERSION` 與 `OMW_INSTALL_DIR` 設定版本與目錄。從 Git Bash 與 WSL 執行時，`install.sh` 會安裝 Windows 版的 `omw.exe`，因為瀏覽器在 Windows 上執行；WSL 另外會把 `~/.local/bin/omw` 連結到它。
+兩個指令碼都以 `OMW_VERSION` 與 `OMW_INSTALL_DIR` 設定版本與目錄。從 Git Bash 與 WSL 執行時，`install.sh` 會安裝 Windows 版的 `omw.exe`，因為瀏覽器在 Windows 上執行；WSL 另外會把 `~/.local/bin/omw` 連結到它。[Windows](./windows.mdx) 說明 shell、路徑與登入項目。
 
 </Tab>
 <Tab value="發行版本封存檔">
@@ -169,17 +169,13 @@ Firefox 在最後一步之前多一個步驟：**允許指令碼**，其按鈕�
 omw service install
 ```
 
-在 macOS 上，這個指令會寫入 `~/Library/LaunchAgents/app.oh-my-webbridge.plist`，並以 `launchctl` 載入。在 Linux 上，它會寫入 `~/.config/systemd/user/oh-my-webbridge.service`，並以 `systemctl --user` 啟用該 unit。這個 unit 會以安裝指令所用的組態目錄執行 `omw serve`。安裝服務之前，請先停止由 `omw start` 啟動的 daemon，因為服務會自行啟動另一個 daemon。請透過服務管理員停止服務：
+在 macOS 上，這個指令會寫入 `~/Library/LaunchAgents/app.oh-my-webbridge.plist`，並以 `launchctl` 載入。在 Linux 上，它會寫入 `~/.config/systemd/user/oh-my-webbridge.service`，並以 `systemctl --user` 啟用該 unit。這個 unit 會以安裝指令所用的組態目錄執行 `omw serve`。在 Windows 上，它會在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下寫入名為 `oh-my-webbridge` 的值；請見[啟動 daemon](./windows.mdx#start-the-daemon)。安裝服務之前，請先停止由 `omw start` 啟動的 daemon，因為服務會自行啟動另一個 daemon。在所有平台上，都可用下列指令移除項目並停止 daemon：
 
 ```sh
-launchctl bootout gui/$(id -u)/app.oh-my-webbridge
+omw service uninstall
 ```
 
-```sh
-systemctl --user disable --now oh-my-webbridge.service
-```
-
-`omw stop` 會要求執行中的 daemon 結束，並保留已開啟的分頁。已安裝服務時，請使用服務管理員，以免 daemon 再次啟動。
+`omw stop` 會要求執行中的 daemon 結束，並保留已開啟的分頁。已安裝服務時，請使用 `omw service uninstall`，以免 daemon 再次啟動。
 
 ## 安裝 Agent 技能 [#install-the-agent-skill]
 

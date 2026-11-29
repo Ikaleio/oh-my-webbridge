@@ -34,6 +34,7 @@ const publishedFiles = new Set([
   "docs/content/docs/firefox.mdx",
   "docs/content/docs/presets.mdx",
   "docs/content/docs/sessions.mdx",
+  "docs/content/docs/windows.mdx",
   "docs/content/docs/reference/actions.mdx",
   "docs/content/docs/reference/cdp.mdx",
   "docs/content/docs/reference/cli.mdx",
