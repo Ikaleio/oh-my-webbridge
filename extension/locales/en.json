@@ -1,5 +1,12 @@
 {
   "peerVersions": "Extension / daemon",
+  "channelLabel": "Encryption",
+  "channelEncrypted": "AES-256-GCM over omw.v2. Compare the key fingerprints with the output of omw connection.",
+  "channelPlain": "This connection is not encrypted. Pair the browser again with a code from omw pair.",
+  "channelFailed": "The encrypted handshake failed: {reason}. Pair the browser again with a code from omw pair.",
+  "channelOff": "Off",
+  "channelExtensionKey": "Extension key",
+  "channelDaemonKey": "Daemon key",
   "peerSame": "Both components use the same release.",
   "peerSkew": "Versions differ. The connection remains active.",
   "peerSkewPopup": "Extension {extension} and daemon {daemon} differ. The connection remains active.",

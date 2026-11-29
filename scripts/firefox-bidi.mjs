@@ -148,6 +148,13 @@ export async function startFirefox({ dir, addonId = firefoxAddonId, prefs = {} }
       locator: { type: "css", value: selector },
     });
     if (nodes.length !== 1) throw Error(`${selector} matches ${nodes.length} elements`);
+    // Pointer actions do not scroll; a user scrolls the control into view first.
+    await send("script.callFunction", {
+      functionDeclaration: "(element) => element.scrollIntoView({ block: 'center' })",
+      arguments: [{ sharedId: nodes[0].sharedId }],
+      target: { context },
+      awaitPromise: false,
+    });
     await send("input.performActions", {
       context,
       actions: [

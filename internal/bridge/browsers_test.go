@@ -350,16 +350,16 @@ func TestBrowsersCoexistAndSameBrowserIsRefused(t *testing.T) {
 		return out
 	}
 	got := status()
-	if string(got["extension_connected"]) != "true" || string(got["browsers"]) != `[{"browser":"chrome","browserVersion":"156.0.8078.80","connected":true,"protocol":1,"compatibility":"unknown-release"},{"browser":"firefox","browserVersion":"159.0","connected":true,"protocol":1,"compatibility":"unknown-release"}]` {
+	if string(got["extension_connected"]) != "true" || string(got["browsers"]) != `[{"browser":"chrome","browserVersion":"156.0.8078.80","connected":true,"protocol":1,"compatibility":"unknown-release","channel":"omw.v1"},{"browser":"firefox","browserVersion":"159.0","connected":true,"protocol":1,"compatibility":"unknown-release","channel":"omw.v1"}]` {
 		t.Fatalf("status: %s %s", got["extension_connected"], got["browsers"])
 	}
 	disconnect(t, s, firefox, Firefox)
-	if got = status(); string(got["browsers"]) != `[{"browser":"chrome","browserVersion":"156.0.8078.80","connected":true,"protocol":1,"compatibility":"unknown-release"}]` {
+	if got = status(); string(got["browsers"]) != `[{"browser":"chrome","browserVersion":"156.0.8078.80","connected":true,"protocol":1,"compatibility":"unknown-release","channel":"omw.v1"}]` {
 		t.Fatalf("status after Firefox left: %s", got["browsers"])
 	}
 	connect(t, s, server, firefoxExtension, Packet{Browser: Firefox})
 	disconnect(t, s, chrome, Chrome)
-	if got = status(); string(got["extension_connected"]) != "true" || string(got["browsers"]) != `[{"browser":"firefox","connected":true,"protocol":1,"compatibility":"unknown-release"}]` {
+	if got = status(); string(got["extension_connected"]) != "true" || string(got["browsers"]) != `[{"browser":"firefox","connected":true,"protocol":1,"compatibility":"unknown-release","channel":"omw.v1"}]` {
 		t.Fatalf("status with Firefox only: %s %s", got["extension_connected"], got["browsers"])
 	}
 }

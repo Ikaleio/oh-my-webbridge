@@ -16,7 +16,7 @@ description: omw daemon 与命令行客户端的命令。
 | `omw status`            | 输出 daemon 状态，以及每个浏览器一行的状态。       |
 | `omw doctor`            | 与 `status` 相同，另外输出配置文件路径。           |
 | `omw pair`              | 输出浏览器扩展程序的配对码。                       |
-| `omw connection`        | 输出端点、token 与协议版本。                       |
+| `omw connection`        | 输出 token、密钥指纹与连接的加密状态。             |
 | `omw call`              | 对会话发送一个动作。                               |
 | `omw service install`   | 登录时启动 daemon，并立即启动。                    |
 | `omw service uninstall` | 移除登录项目并停止 daemon。                        |
@@ -108,17 +108,41 @@ It works once and expires in 5 minutes.
 omw connection
 ```
 
-输出一个 JSON 对象：
+在 stdout 输出一个 JSON 对象：
 
 ```json
 {
   "endpoint": "ws://127.0.0.1:17373/extension",
   "token": "64 hex characters",
-  "protocol": 1
+  "protocol": 1,
+  "channel": {
+    "suite": "omw.v2: X25519 Noise KK handshake (ee, es, se, ss), HKDF-SHA256 with the token as salt, AES-256-GCM, per-direction sequence numbers",
+    "version": 1,
+    "daemon_key": "3f2a 91c0 5b7e 0d14 8a62 c9e3 17f0 4b5d",
+    "extension_keys": { "chrome": ["a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31"] },
+    "connections": [
+      {
+        "browser": "chrome",
+        "channel": "omw.v2",
+        "encrypted": true,
+        "extension_key": "a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31"
+      }
+    ]
+  }
 }
 ```
 
-token 是以十六进制表示的 32 个随机字节，与 `config.json` 保存的值相同。它授权除了 `GET /ping` 与 `POST /pair` 之外的每个请求，包括 WebSocket 升级与 CDP 连接。请把它当作机密：不要贴到 issue、日志或网页中。
+并在 stderr 以逐行文字输出相同的密钥与连接：
+
+```text
+daemon key: 3f2a 91c0 5b7e 0d14 8a62 c9e3 17f0 4b5d
+chrome extension key: a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31
+chrome: encrypted (omw.v2), extension key a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31
+```
+
+token 是以十六进制表示的 32 个随机字节，与 `config.json` 保存的值相同。它授权除了 `GET /ping` 与 `POST /pair` 之外的每个请求，包括 CDP 连接，也是加密扩展程序连接密钥的 salt。请把它当作机密：不要贴到 issue、日志或网页中。
+
+`channel` 描述加密的扩展程序连接。`daemon_key` 是 daemon 密钥的指纹，`extension_keys` 依浏览器列出已配对扩展程序所登记密钥的指纹。daemon 运行时，`connections` 列出已连接的浏览器：`omw.v2` 为加密连接，`omw.v1` 则是加密功能推出前、daemon 以 token 接受的扩展程序版本。请将这些指纹与扩展程序中**设置**、**连接**下的指纹比对。交握细节请见[加密的扩展程序连接](../architecture.mdx#encrypted-extension-connection)。
 
 ## call [#call]
 
@@ -248,6 +272,7 @@ CLI、daemon、用户服务与 [SDK](./sdk.mdx) 都读取同一个目录。每�
 | 文件            | 内容                                                                                                         |
 | --------------- | ------------------------------------------------------------------------------------------------------------ |
 | `config.json`   | `token`（64 个十六进制字符）、`address`，以及选用的 `cdp` 端点与 `update` 模式。首次使用时以 0600 权限创建。 |
+| `channel.json`  | daemon 的 X25519 密钥与已配对扩展程序的公开密钥，权限 0600。                                                 |
 | `update.json`   | 上次更新检查的结果，每个命令都会读取它以显示提醒。                                                           |
 | `bindings.json` | 会话与浏览器的绑定，权限 0600，在启动时读取。                                                                |
 | `daemon.log`    | 由 `omw start` 启动或更新后重新启动的 daemon 的输出，每次运行 `omw start` 都会清空。                         |

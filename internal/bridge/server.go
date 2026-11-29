@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,7 +23,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/oh-my-webbridge/oh-my-webbridge/internal/config"
 )
 
@@ -38,6 +38,9 @@ type Server struct {
 	artifacts chan struct{}
 	uploads   uploadBudget
 	pairing   pairing
+	// Channel holds the keys of encrypted extension connections. Without
+	// it the daemon accepts only unencrypted (omw.v1) connections.
+	Channel *ChannelKeys
 }
 
 func New(c config.Config) *Server {
@@ -115,8 +118,8 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		origin := r.Header.Get("Origin")
-		// Extension pages reach /extension with a token, and /ping and /pair
-		// before they have one. Every other caller sends no Origin.
+		// Extension pages reach /extension, and /ping and /pair before they
+		// have a token. Every other caller sends no Origin.
 		extensionPath := r.URL.Path == "/extension" || r.URL.Path == "/ping" || r.URL.Path == "/pair"
 		if origin != "" && !(extensionPath && originBrowser(origin) != "") {
 			http.Error(w, "web origins are not allowed", 403)
@@ -139,11 +142,23 @@ func (s *Server) Handler() http.Handler {
 		}
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if r.URL.Path == "/extension" {
+			encrypted := false
 			for _, protocol := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
 				protocol = strings.TrimSpace(protocol)
 				if strings.HasPrefix(protocol, "omw-token.") {
 					token = strings.TrimPrefix(protocol, "omw-token.")
 				}
+				encrypted = encrypted || protocol == ChannelSubprotocol
+			}
+			// An encrypted connection proves the token in its handshake, so
+			// the token stays off the wire.
+			if encrypted {
+				if originBrowser(origin) == "" {
+					http.Error(w, "extension origin required", 403)
+					return
+				}
+				mux.ServeHTTP(w, r)
+				return
 			}
 		}
 		if subtle.ConstantTimeCompare([]byte(token), []byte(s.Config.Token)) != 1 {
@@ -312,19 +327,35 @@ func (s *Server) extension(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a "+browser+" browser is already connected", 409)
 		return
 	}
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"omw.v1"}, OriginPatterns: []string{"*"}, CompressionMode: websocket.CompressionDisabled})
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{ChannelSubprotocol, legacySubprotocol}, OriginPatterns: []string{"*"}, CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
 		return
 	}
 	defer c.CloseNow()
 	// The hello may exceed the 32 KiB default read limit; Attach raises the
 	// limit to MaxMessage once the hello is answered.
-	c.SetReadLimit(maxHello)
+	c.SetReadLimit(maxHello + frameOverhead)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	helloCtx, helloCancel := context.WithTimeout(ctx, 5*time.Second)
+	helloCtx, helloCancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer helloCancel()
+	var seal *sealer
+	if c.Subprotocol() == ChannelSubprotocol {
+		if s.Channel == nil {
+			_ = c.Close(websocket.StatusPolicyViolation, "this daemon has no channel keys")
+			return
+		}
+		if seal, err = acceptChannel(helloCtx, c, s.Channel, s.Config.Token, browser); err != nil {
+			slog.Warn("refused an extension handshake", "browser", browser, "error", err)
+			_ = c.Close(websocket.StatusPolicyViolation, closeReason("handshake failed: "+err.Error()))
+			return
+		}
+	}
 	var hello Packet
-	err = wsjson.Read(helloCtx, c, &hello)
+	data, err := readFrame(helloCtx, c, seal)
+	if err == nil {
+		err = json.Unmarshal(data, &hello)
+	}
 	helloCancel()
 	if err != nil || hello.Type != "hello" {
 		_ = c.Close(websocket.StatusPolicyViolation, "invalid hello")
@@ -339,12 +370,72 @@ func (s *Server) extension(w http.ResponseWriter, r *http.Request) {
 		_ = c.Close(websocket.StatusPolicyViolation, fmt.Sprintf("protocol mismatch: daemon %s protocol %d", Version, Protocol))
 		return
 	}
-	if err = s.Hub.Attach(ctx, c, browser, hello); err != nil {
-		if e := fault(err); e.Code == "browser_busy" {
+	// The hello opened, so the extension holds the token: record the key it
+	// enrolled in the handshake.
+	if seal != nil && seal.enroll != "" {
+		if err := s.Channel.Enroll(browser, seal.enroll); err != nil {
+			slog.Error("record an extension key", "browser", browser, "error", err)
+			_ = c.Close(websocket.StatusInternalError, "cannot save the extension key")
+			return
+		}
+		seal.enroll = ""
+	}
+	offer := 0
+	if seal == nil && s.Channel != nil {
+		offer = ChannelVersion
+	}
+	if err = s.Hub.Attach(ctx, c, browser, hello, seal, offer); err != nil {
+		var violation *channelViolation
+		switch e := fault(err); {
+		case e.Code == "browser_busy":
 			_ = c.Close(websocket.StatusPolicyViolation, e.Message)
+		case errors.As(err, &violation):
+			slog.Warn("closed an extension connection", "browser", browser, "error", err)
+			_ = c.Close(websocket.StatusPolicyViolation, closeReason(err.Error()))
 		}
 	}
 }
+
+// closeReason fits a reason into the 123 bytes a close frame carries.
+func closeReason(reason string) string {
+	if len(reason) <= 123 {
+		return reason
+	}
+	cut := 120
+	for cut > 0 && !utf8.RuneStart(reason[cut]) {
+		cut--
+	}
+	return reason[:cut] + "..."
+}
+
+// readFrame reads one frame from an extension: JSON text on an unencrypted
+// connection, or a sealed binary frame that seal opens.
+func readFrame(ctx context.Context, c *websocket.Conn, seal *sealer) ([]byte, error) {
+	kind, data, err := c.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if seal == nil {
+		if kind != websocket.MessageText {
+			return nil, &channelViolation{"expected a text frame"}
+		}
+		return data, nil
+	}
+	if kind != websocket.MessageBinary {
+		return nil, &channelViolation{"expected an encrypted frame"}
+	}
+	plain, err := seal.open(data)
+	if err != nil {
+		return nil, &channelViolation{err.Error()}
+	}
+	return plain, nil
+}
+
+// channelViolation is a frame that breaks the connection's framing or
+// encryption; the daemon closes the connection with its reason.
+type channelViolation struct{ reason string }
+
+func (v *channelViolation) Error() string { return v.reason }
 
 // maxHello bounds the hello frame by the largest hello that checkHello
 // accepts: MaxSessions names of up to 96 characters (sessionPattern), at most

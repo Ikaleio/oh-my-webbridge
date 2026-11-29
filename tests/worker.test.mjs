@@ -4,6 +4,11 @@ import { mock, test } from "node:test";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild";
 
+// The worker asks /ping whether the daemon accepts encrypted connections
+// before it connects with a token alone. These tests drive the unencrypted
+// connection, whatever listens on the port of the test machine.
+globalThis.fetch = async () => new Response(null, { status: 404 });
+
 // Starts the worker against a daemon connection whose close() follows the
 // WebSocket standard: only 1000 and 3000–4999 are accepted. bufferedAmount
 // grows by the UTF-8 size of each frame until the test drains it. tabs.query

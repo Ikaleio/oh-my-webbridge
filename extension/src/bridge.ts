@@ -9,11 +9,23 @@ import {
   type Request,
 } from "./protocol.js";
 import { pageClient } from "./state.js";
+import {
+  channelSubprotocol,
+  channelVersion,
+  fingerprint,
+  generateChannelKey,
+  startHandshake,
+  validChannel,
+  type ChannelKeys,
+  type Sealer,
+} from "./channel.js";
 import manifest from "../../package.json" with { type: "json" };
 import {
+  daemonOffersChannel,
   daemonRunning,
   readDaemonRelease,
   validToken,
+  type ChannelStatus,
   type Connection,
   type ConnectionState,
   type PeerVersions,
@@ -58,7 +70,13 @@ const bufferLimit = 4 << 20;
 const backlogLimit = 64 << 20;
 const drainPoll = 10;
 const drainTimeout = 30000;
-const backlogs = new Map<WebSocket, { frames: { wire: string; size: number }[]; bytes: number }>();
+type Frame = { wire: string | Uint8Array<ArrayBuffer>; size: number };
+const backlogs = new Map<WebSocket, { frames: Frame[]; bytes: number }>();
+// Encrypted connections send through their channel, which seals frames in
+// the order they are sent.
+const senders = new Map<WebSocket, (wire: string, size: number) => void>();
+// The encryption of the current connection, for the extension pages.
+let channelStatus: ChannelStatus | undefined;
 
 // UTF-8 size of a JSON.stringify result, which has no lone surrogates.
 function utf8Size(text: string): number {
@@ -73,6 +91,28 @@ function utf8Size(text: string): number {
 }
 // Sends one frame after the frames already waiting for this connection.
 function transmit(connection: WebSocket, wire: string, size: number): void {
+  const sender = senders.get(connection);
+  if (sender) sender(wire, size);
+  else queueFrame(connection, wire, size);
+}
+// Seals each frame when it is sent and queues the sealed frames in that
+// order; a frame that fails to seal closes the connection.
+function channelSender(
+  connection: WebSocket,
+  seal: Sealer["seal"],
+): (wire: string, size: number) => void {
+  let tail = Promise.resolve();
+  return (wire, size) => {
+    const frame = seal(wire);
+    tail = tail
+      .then(async () => queueFrame(connection, await frame, size + 24))
+      .catch((error: Error) => {
+        console.error("seal frame", error.message);
+        connection.close(closeInternal, "frame encryption failed");
+      });
+  };
+}
+function queueFrame(connection: WebSocket, wire: Frame["wire"], size: number): void {
   if (connection.readyState !== WebSocket.OPEN) return;
   const backlog = backlogs.get(connection);
   if (!backlog && connection.bufferedAmount <= bufferLimit) {
@@ -163,7 +203,12 @@ function respond(
   transmit(connection, wire, size);
 }
 function publish(state: ConnectionState, versions?: PeerVersions, since = Date.now()): void {
-  const connection: Connection = { state, since, ...(versions ? { versions } : {}) };
+  const connection: Connection = {
+    state,
+    since,
+    ...(versions ? { versions } : {}),
+    ...(channelStatus ? { channel: channelStatus } : {}),
+  };
   void chrome.storage.session
     .set({ connection })
     .catch((cause: Error) => console.error("save connection state", cause.message));
@@ -265,40 +310,130 @@ async function connect(): Promise<void> {
   const revision = settingsRevision;
   connecting = true;
   try {
-    const settings: Settings = await chrome.storage.local.get(["token", "paused"]);
+    const settings: Settings = await chrome.storage.local.get(["token", "paused", "channel"]);
     if (revision !== settingsRevision) return;
-    if (settings.paused || !validToken(settings.token)) {
+    const token = settings.token;
+    if (settings.paused || !validToken(token)) {
       publish(settings.paused ? "paused" : "unpaired");
       return;
     }
+    // A paired key pins the connection to omw.v2, which keeps the token off
+    // the socket. An extension paired by token alone enrolls a new key in the
+    // encrypted handshake when the daemon offers it, and connects with the
+    // token in the omw.v1 subprotocol to a daemon that does not.
+    const pinned = validChannel(settings.channel) ? settings.channel : undefined;
+    const enrolling =
+      !pinned && (await daemonOffersChannel()) ? await generateChannelKey() : undefined;
+    if (revision !== settingsRevision) return;
+    const keys = pinned ?? enrolling;
+    let enrolled: ChannelKeys | undefined;
     let opened = false;
     let mismatch: PeerVersions | undefined;
     let releaseLookup: AbortController | undefined;
-    const connection = new WebSocket("ws://127.0.0.1:17373/extension", [
-      "omw.v1",
-      `omw-token.${settings.token}`,
-    ]);
+    let handshake: Awaited<ReturnType<typeof startHandshake>> | undefined;
+    let open: Sealer["open"] | undefined;
+    let inbound = Promise.resolve();
+    const connection = new WebSocket(
+      "ws://127.0.0.1:17373/extension",
+      keys ? [channelSubprotocol] : ["omw.v1", `omw-token.${token}`],
+    );
+    connection.binaryType = "arraybuffer";
     socket = connection;
+    channelStatus = undefined;
     // Retries keep the last classified state, so the icon does not flicker.
     if (attempt === 0) publish("connecting");
     const opening = setTimeout(() => connection.close(), 5000);
     connection.onopen = (): void => {
       clearTimeout(opening);
       lastTraffic = Date.now();
-      void greet(connection, hello);
+      if (!keys) {
+        void greet(connection, hello);
+        return;
+      }
+      void startHandshake(keys)
+        .then((started) => {
+          handshake = started;
+          if (connection.readyState === WebSocket.OPEN) connection.send(started.message);
+        })
+        .catch((error: Error) => {
+          console.error("start handshake", error.message);
+          connection.close(closeInternal, "handshake unavailable");
+        });
     };
-    connection.onmessage = (event: MessageEvent<string>): void => {
-      lastTraffic = Date.now();
+    // The daemon's handshake reply turns into the connection's sealer; the
+    // hello and every later frame travel sealed.
+    const secure = async (reply: string): Promise<void> => {
+      if (!handshake || !keys) throw new Error("unexpected handshake reply");
+      let greeting: Hello;
       try {
-        const message = JSON.parse(event.data) as
+        greeting = await hello();
+      } catch (error) {
+        console.error("prepare hello", fault(error as Error).message);
+        connection.close(closeInternal, "session state unavailable");
+        return;
+      }
+      let secured: { sealer: Sealer; daemonKey: string };
+      try {
+        secured = await handshake.finish(reply, token, greeting.browser);
+      } catch (error) {
+        channelStatus = { encrypted: false, error: (error as Error).message };
+        throw error;
+      }
+      open = secured.sealer.open;
+      senders.set(connection, channelSender(connection, secured.sealer.seal));
+      if (enrolling) enrolled = { ...enrolling, daemonKey: secured.daemonKey };
+      const [extensionKey, daemonKey] = await Promise.all([
+        fingerprint(keys.publicKey),
+        fingerprint(secured.daemonKey),
+      ]);
+      channelStatus = { encrypted: true, extensionKey, daemonKey };
+      emit({ ...greeting, extensionVersion }, connection);
+    };
+    // The daemon's sealed hello confirms that it recorded the enrolled key,
+    // which pins later connections to omw.v2.
+    const saveEnrolled = async (): Promise<void> => {
+      const channel = enrolled;
+      enrolled = undefined;
+      if (!channel || revision !== settingsRevision) return;
+      await chrome.storage.local.set({ channel });
+    };
+    connection.onmessage = (event: MessageEvent<string | ArrayBuffer>): void => {
+      lastTraffic = Date.now();
+      const data = event.data;
+      if (!keys) {
+        receive(data as string);
+        return;
+      }
+      inbound = inbound
+        .then(async () => {
+          if (!open) await secure(data as string);
+          else if (typeof data === "string") throw new Error("expected an encrypted frame");
+          else receive(await open(data));
+        })
+        .catch((error: Error) => {
+          console.error("daemon channel", error.message);
+          connection.close(closeProtocol, "channel failure");
+        });
+    };
+    const receive = (text: string): void => {
+      try {
+        const message = JSON.parse(text) as
           | Request
           | {
               type: "hello" | "cancel" | "pong";
               protocol?: number;
               daemonVersion?: string;
+              channel?: number;
               id?: string;
             };
         if (message.type === "hello") {
+          if (!keys) {
+            channelStatus = { encrypted: false };
+            if (message.channel === channelVersion) void switchToChannel(connection);
+          }
+          void saveEnrolled().catch((error: Error) =>
+            console.error("save the channel keys", error.message),
+          );
           if (message.protocol !== 1) {
             mismatch = {
               extension: extensionVersion,
@@ -373,6 +508,12 @@ async function connect(): Promise<void> {
       clearInterval(heartbeat);
       releaseLookup?.abort();
       backlogs.delete(connection);
+      senders.delete(connection);
+      if (event?.reason?.startsWith("handshake failed: ") && !channelStatus?.error)
+        channelStatus = {
+          encrypted: false,
+          error: event.reason.slice("handshake failed: ".length),
+        };
       for (const job of jobs.values()) job.abort.abort("the daemon connection closed");
       void disconnected?.().catch((error: Error) =>
         console.error("release connection state", error.message),
@@ -406,6 +547,20 @@ async function connect(): Promise<void> {
   }
 }
 
+// Reconnects an unencrypted connection whose daemon offers encryption; the
+// next connection enrolls a key in the encrypted handshake. Commands in
+// flight finish on this connection first. A worker switches once, so a
+// daemon that offers encryption on the socket but not on /ping keeps its
+// unencrypted connection.
+let switched = false;
+async function switchToChannel(connection: WebSocket): Promise<void> {
+  if (switched) return;
+  switched = true;
+  while (jobs.size > 0 && socket === connection) await new Promise((done) => setTimeout(done, 100));
+  if (socket !== connection) return;
+  attempt = 0;
+  connection.close(1000, "switching to an encrypted connection");
+}
 // Registers the reconnect listeners and opens the daemon connection. Call it
 // once from the background entry point, synchronously at top level, so the
 // listeners exist before the browser delivers the event that woke it.

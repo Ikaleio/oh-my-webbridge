@@ -12,7 +12,7 @@ oh-my-webbridge 由兩個行程組成。daemon `omw` 是 Go 二進位檔，監�
 
 daemon 保存的狀態，不會隨瀏覽器視窗關閉而消失。
 
-- 驗證：除了 `GET /ping` 與 `POST /pair`，每個請求都在這裡以 token 檢查。
+- 驗證：除了 `GET /ping`、`POST /pair` 與加密的擴充功能連線（其交握證明持有 token），每個請求都在這裡以 token 檢查。
 - 路由：每個瀏覽器保留一條連線，並把每個指令送往 Chrome 或 Firefox。
 - 並行與期限：daemon 決定是否受理請求，套用逾時，並在達到上限時回應 `busy`。
 - 檔案：daemon 把螢幕截圖與 PDF 寫到你指定的路徑，並為 Firefox 讀取上傳檔案，因為 Firefox 的擴充功能無法讀取本機檔案。
@@ -65,12 +65,27 @@ daemon 只能從它所在的機器連線，token 是唯一的憑證。
 
 - 它綁定 `127.0.0.1:17373`，並拒絕 Host 不是 `127.0.0.1` 的請求。
 - 網頁來源會被拒絕。只接受由 32 個 a 到 p 字母組成的 `chrome-extension://` 來源，以及帶有 UUID 的 `moz-extension://` 來源，而且只限 `/extension`、`/ping` 與 `/pair`。
-- CLI 與 SDK 以 `Authorization: Bearer` 傳送 token。擴充功能以 WebSocket 子協定 `omw-token.<token>` 傳送 token，並與 `omw.v1` 並列。URL 中不會出現 token。
-- `GET /ping` 不需要 token 即可回報版本。`POST /pair` 需要擴充功能來源，並以六位數配對碼換取 token。
+- CLI 與 SDK 以 `Authorization: Bearer` 傳送 token。URL 中不會出現 token。
+- `GET /ping` 不需要 token 即可回報版本。`POST /pair` 需要擴充功能來源，並以六位數配對碼換取 token 與 daemon 的通道金鑰。
+- 擴充功能連線經過加密，請見[加密的擴充功能連線](#encrypted-extension-connection)。token 不會經過該 socket。
 - 配對碼的有效期為 5 分鐘，可嘗試 5 次。
 - 組態目錄以 0700 權限建立。存放 token 的 `config.json` 先寫入暫存檔，再以 0600 權限原子性地發布。
 - token 授予瀏覽器的完整控制權：任何分頁中的頁面 JavaScript、原始 CDP，以及寫入你指定之絕對路徑的檔案。它無法把你與以同一個作業系統使用者執行的其他行程隔離，而且設定檔的 cookie 對每個分頁都可用。
 - Chrome 擴充功能沒有 `<all_urls>` 主機權限、沒有常駐的 content script，也沒有外部訊息入口。Firefox 宣告 `<all_urls>`，螢幕截圖、請求過濾、cookie 與跨來源框架都需要它；`userScripts` 維持為選用權限，在初始設定頁面或在 **設定** 下的 **網頁** 中授予。
+
+## 加密的擴充功能連線 [#encrypted-extension-connection]
+
+daemon 與每個擴充功能之間的 WebSocket 使用子協定 `omw.v2`，在交握後加密每個訊框。
+
+**金鑰。** daemon 在設定目錄的 `channel.json`（權限 0600）保存一把靜態 X25519 金鑰，以及已配對擴充功能的公開金鑰，每個瀏覽器最多八把（每個設定檔一把）。設定頁面兌換配對碼時，擴充功能會連同配對碼送出一把新的靜態公開金鑰，並收到 daemon 的公開金鑰。只持有 token 的擴充功能（例如在加密功能推出前配對，或在**設定**中填入 token）會先以 `GET /ping` 詢問 daemon 是否接受加密，再於下方的交握中登記一把新金鑰：它設定 `enroll`，daemon 回覆自己的靜態金鑰，並在密封的 hello 成功解開後記錄擴充功能金鑰，這證明擴充功能持有 token。擴充功能在收到 daemon 密封的 hello 時儲存金鑰。擴充功能一旦持有金鑰，就只會以 `omw.v2` 連線；交握被拒時，連線會顯示為已拒絕，直到重新配對瀏覽器。
+
+**交握。** 擴充功能送出它的臨時金鑰、靜態金鑰與 16 位元組的 nonce。daemon 確認該靜態金鑰已為連線來源所屬的瀏覽器登記（擴充功能正在登記時除外），然後回覆自己的臨時金鑰與 nonce，或回覆原因並關閉連線。雙方計算 Noise KK 模式的四個 X25519 結果（臨時對臨時、臨時對靜態、靜態對臨時、靜態對靜態），再以 HKDF-SHA256 為每個方向導出一把 AES-256-GCM 金鑰。token 是 HKDF 的 salt，info 綁定瀏覽器名稱、雙方臨時金鑰、雙方靜態金鑰與雙方 nonce 的 SHA-256 雜湊。
+
+**訊框。** 交握之後的每個訊框（包括 hello）都是二進位訊息：8 位元組的序號，加上 JSON 訊框的 AES-256-GCM 密文。nonce 由方向與序號組成。每一方只接受另一方的下一個序號，所以重送、遺失、重新排序或反射的訊框都會使連線關閉；臨時金鑰則讓一條連線的訊框無法用在另一條連線。單一方向達到 2³² 個訊框時連線會關閉，下一條連線使用新的金鑰。
+
+**指紋。** `omw connection` 會印出 daemon 金鑰指紋、已登記擴充功能金鑰的指紋，以及每條現有連線的加密狀態。擴充功能設定會顯示目前連線的擴充功能金鑰與 daemon 金鑰指紋。指紋是公開金鑰 SHA-256 的前 16 位元組，以四個十六進位數字為一組。
+
+daemon 仍接受加密功能推出前的擴充功能版本以 `omw.v1` 連線，並以 `omw-token.<token>` 子協定中的 token 驗證。沒有金鑰的擴充功能只在 daemon 的 `/ping` 未提供加密時（即加密功能推出前的 daemon 版本）使用它。`omw status` 與 `omw connection` 會把這類連線回報為未加密。
 
 ## 資源限制 [#resource-limits]
 

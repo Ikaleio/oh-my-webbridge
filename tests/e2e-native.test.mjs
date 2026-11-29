@@ -100,6 +100,24 @@ test("native omw drives Chrome on this platform", { skip: !chrome, timeout: 1800
     "extension connected",
     35000,
   );
+  // Pairing exchanged keys, so the connection is encrypted, and both ends
+  // report the same key fingerprints.
+  const { stdout: described } = await run(env, ["connection"]);
+  const { channel } = JSON.parse(described);
+  assert.equal(channel.connections.length, 1, described);
+  assert.equal(channel.connections[0].channel, "omw.v2");
+  assert.equal(channel.connections[0].encrypted, true);
+  assert.deepEqual(channel.extension_keys.chrome, [channel.connections[0].extension_key]);
+  const shown = await until(
+    async () =>
+      (await worker.evaluate(() => chrome.storage.session.get("connection"))).connection?.channel,
+    "channel status",
+  );
+  assert.deepEqual(shown, {
+    encrypted: true,
+    extensionKey: channel.connections[0].extension_key,
+    daemonKey: channel.daemon_key,
+  });
   const call = async (action, args) =>
     JSON.parse((await run(env, ["call", "native", action, "-"], JSON.stringify(args))).stdout)
       .result;

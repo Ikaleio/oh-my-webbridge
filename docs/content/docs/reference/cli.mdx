@@ -6,23 +6,23 @@ description: Commands of the omw daemon and command line client.
 
 `omw` is the Go daemon and its command line client. It listens on `127.0.0.1:17373` and has no option to bind another address or a network interface. `serve` and `start` run the daemon. `stop`, `status`, `doctor`, `pair` and `call` need one already running. `connection`, `skill`, `install-skill`, `service install`, `service uninstall`, `update`, `version` and `help` work without it.
 
-| Command                 | Purpose                                                     |
-| ----------------------- | ----------------------------------------------------------- |
-| `omw serve`             | Run the daemon in the foreground.                           |
-| `omw start`             | Start a background daemon; safe to run when one is running. |
-| `omw stop`              | Stop the daemon and leave tabs open.                        |
-| `omw status`            | Print the daemon status and one line per browser.           |
-| `omw doctor`            | Same as `status`, plus the configuration path.              |
-| `omw pair`              | Print a pairing code for a browser extension.               |
-| `omw connection`        | Print the endpoint, token and protocol version.             |
-| `omw call`              | Send one action to a session.                               |
-| `omw service install`   | Start the daemon at login and start it now.                 |
-| `omw service uninstall` | Remove the login entry and stop the daemon.                 |
-| `omw update`            | Install the latest release and restart the daemon.          |
-| `omw install-skill`     | Write the bundled agent guide below a directory.            |
-| `omw skill`             | Print the bundled agent guide.                              |
-| `omw version`           | Print the daemon version.                                   |
-| `omw help`              | Print the command list.                                     |
+| Command                 | Purpose                                                      |
+| ----------------------- | ------------------------------------------------------------ |
+| `omw serve`             | Run the daemon in the foreground.                            |
+| `omw start`             | Start a background daemon; safe to run when one is running.  |
+| `omw stop`              | Stop the daemon and leave tabs open.                         |
+| `omw status`            | Print the daemon status and one line per browser.            |
+| `omw doctor`            | Same as `status`, plus the configuration path.               |
+| `omw pair`              | Print a pairing code for a browser extension.                |
+| `omw connection`        | Print the token, key fingerprints and connection encryption. |
+| `omw call`              | Send one action to a session.                                |
+| `omw service install`   | Start the daemon at login and start it now.                  |
+| `omw service uninstall` | Remove the login entry and stop the daemon.                  |
+| `omw update`            | Install the latest release and restart the daemon.           |
+| `omw install-skill`     | Write the bundled agent guide below a directory.             |
+| `omw skill`             | Print the bundled agent guide.                               |
+| `omw version`           | Print the daemon version.                                    |
+| `omw help`              | Print the command list.                                      |
 
 Every command exits with status 0 on success. On failure it prints `omw: ` and the error to stderr, then exits with status 1. Every command except `serve` first prints an update reminder on stderr when one applies; see [update](#update).
 
@@ -106,17 +106,41 @@ The code is valid for 5 minutes and 5 attempts. The command polls the daemon eve
 omw connection
 ```
 
-Prints one JSON object:
+Prints one JSON object on stdout:
 
 ```json
 {
   "endpoint": "ws://127.0.0.1:17373/extension",
   "token": "64 hex characters",
-  "protocol": 1
+  "protocol": 1,
+  "channel": {
+    "suite": "omw.v2: X25519 Noise KK handshake (ee, es, se, ss), HKDF-SHA256 with the token as salt, AES-256-GCM, per-direction sequence numbers",
+    "version": 1,
+    "daemon_key": "3f2a 91c0 5b7e 0d14 8a62 c9e3 17f0 4b5d",
+    "extension_keys": { "chrome": ["a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31"] },
+    "connections": [
+      {
+        "browser": "chrome",
+        "channel": "omw.v2",
+        "encrypted": true,
+        "extension_key": "a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31"
+      }
+    ]
+  }
 }
 ```
 
-The token is 32 random bytes in hex, the same value that `config.json` holds. It authorizes every request other than `GET /ping` and `POST /pair`, including WebSocket upgrades and CDP connections. Treat it as a secret: do not paste it into issues, logs or pages.
+and the same keys and connections as lines on stderr:
+
+```text
+daemon key: 3f2a 91c0 5b7e 0d14 8a62 c9e3 17f0 4b5d
+chrome extension key: a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31
+chrome: encrypted (omw.v2), extension key a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31
+```
+
+The token is 32 random bytes in hex, the same value that `config.json` holds. It authorizes every request other than `GET /ping` and `POST /pair`, including CDP connections, and salts the keys of the encrypted extension connection. Treat it as a secret: do not paste it into issues, logs or pages.
+
+`channel` describes the encrypted extension connection. `daemon_key` is the fingerprint of the daemon key, and `extension_keys` lists the fingerprints of the keys that paired extensions enrolled, per browser. `connections` lists the connected browsers while the daemon runs: `omw.v2` is encrypted, and `omw.v1` is an extension release before encryption, which the daemon accepts with the token. Compare the fingerprints with the ones under **Settings**, **Connection** in the extension. See [Encrypted extension connection](../architecture.mdx#encrypted-extension-connection) for the handshake.
 
 ## call
 
@@ -246,6 +270,7 @@ The CLI, the daemon, the user service and the [SDK](./sdk.mdx) all read the same
 | File            | Contents                                                                                                                               |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `config.json`   | `token` (64 hex characters), `address`, an optional `cdp` endpoint and an optional `update` mode. Created with mode 0600 on first use. |
+| `channel.json`  | The daemon's X25519 key and the public keys of paired extensions, mode 0600.                                                           |
 | `update.json`   | The result of the last update check, read by every command for the reminder.                                                           |
 | `bindings.json` | Session to browser bindings, mode 0600, read at startup.                                                                               |
 | `daemon.log`    | Output of the daemon started by `omw start` or restarted after an update, emptied on every `omw start`.                                |

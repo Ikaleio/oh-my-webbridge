@@ -63,8 +63,12 @@ test(
       assert.equal(reply.error?.code, "unsupported", label);
       assert.match(reply.error.message, /Firefox/u, label);
     };
+    // A token saved by hand connects unencrypted once, enrolls a channel key
+    // and reconnects encrypted.
     const firefoxStatus = async () =>
-      (await daemon.status())?.browsers?.find((b) => b.browser === "firefox" && b.connected);
+      (await daemon.status())?.browsers?.find(
+        (b) => b.browser === "firefox" && b.connected && b.channel === "omw.v2",
+      );
     assert.equal(
       await firefox.installExtension({ type: "path", path: resolve("dist/extension-firefox") }),
       firefoxAddonId,
@@ -121,8 +125,11 @@ test(
           extensionVersion: status.version,
           protocol: status.protocol,
           compatibility: "same-release",
+          channel: "omw.v2",
+          extensionKey: status.browsers[0].extensionKey,
         },
       ]);
+      assert.match(status.browsers[0].extensionKey, /^(?:[0-9a-f]{4} ){7}[0-9a-f]{4}$/u);
       for (const path of ["/json/version", "/json/list"]) {
         const res = await daemon.get(path);
         assert.equal(res.status, 501, path);

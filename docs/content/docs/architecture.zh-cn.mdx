@@ -14,7 +14,7 @@ oh-my-webbridge 由两个进程组成。daemon `omw` 是 Go 二进制文件，�
 
 daemon 保存的状态，不会随浏览器窗口关闭而消失。
 
-- 验证：除了 `GET /ping` 与 `POST /pair`，每个请求都在这里以 token 检查。
+- 验证：除了 `GET /ping`、`POST /pair` 与加密的扩展程序连接（其交握证明持有 token），每个请求都在这里以 token 检查。
 - 路由：每个浏览器保留一条连接，并把每个命令送往 Chrome 或 Firefox。
 - 并行与期限：daemon 决定是否受理请求，套用超时，并在达到上限时响应 `busy`。
 - 文件：daemon 把屏幕截图与 PDF 写到你指定的路径，并为 Firefox 读取上传文件，因为 Firefox 的扩展程序无法读取本机文件。
@@ -67,12 +67,27 @@ daemon 只能从它所在的机器连接，token 是唯一的凭证。
 
 - 它绑定 `127.0.0.1:17373`，并拒绝 Host 不是 `127.0.0.1` 的请求。
 - 网页来源会被拒绝。只接受由 32 个 a 到 p 字母组成的 `chrome-extension://` 来源，以及带有 UUID 的 `moz-extension://` 来源，而且只限 `/extension`、`/ping` 与 `/pair`。
-- CLI 与 SDK 以 `Authorization: Bearer` 发送 token。扩展程序以 WebSocket 子协议 `omw-token.<token>` 发送 token，并与 `omw.v1` 并列。URL 中不会出现 token。
-- `GET /ping` 不需要 token 即可回报版本。`POST /pair` 需要扩展程序来源，并以六位数配对码换取 token。
+- CLI 与 SDK 以 `Authorization: Bearer` 发送 token。URL 中不会出现 token。
+- `GET /ping` 不需要 token 即可回报版本。`POST /pair` 需要扩展程序来源，并以六位数配对码换取 token 与 daemon 的通道密钥。
+- 扩展程序连接经过加密，请见[加密的扩展程序连接](#encrypted-extension-connection)。token 不会经过该 socket。
 - 配对码的有效期为 5 分钟，可尝试 5 次。
 - 配置目录以 0700 权限创建。存放 token 的 `config.json` 先写入暂存盘，再以 0600 权限原子性地发布。
 - token 授予浏览器的完整控制权：任何标签页中的页面 JavaScript、原始 CDP，以及写入你指定之绝对路径的文件。它无法把你与以同一个操作系统用户运行的其他进程隔离，而且个人资料的 cookie 对每个标签页都可用。
 - Chrome 扩展程序没有 `<all_urls>` 主机权限、没有常驻的 content script，也没有外部消息入口。Firefox 声明 `<all_urls>`，屏幕截图、请求过滤、cookie 与跨来源框架都需要它；`userScripts` 维持为选用权限，在初始设置页面或在 **设置** 下的 **网页** 中授予。
+
+## 加密的扩展程序连接 [#encrypted-extension-connection]
+
+daemon 与每个扩展程序之间的 WebSocket 使用子协议 `omw.v2`，在交握后加密每个帧。
+
+**密钥。** daemon 在设置目录的 `channel.json`（权限 0600）保存一把静态 X25519 密钥，以及已配对扩展程序的公开密钥，每个浏览器最多八把（每个个人资料一把）。设置页面兑换配对码时，扩展程序会连同配对码发送一把新的静态公开密钥，并收到 daemon 的公开密钥。只持有 token 的扩展程序（例如在加密功能推出前配对，或在**设置**中填入 token）会先以 `GET /ping` 询问 daemon 是否接受加密，再于下方的交握中登记一把新密钥：它设置 `enroll`，daemon 回复自己的静态密钥，并在密封的 hello 成功解开后记录扩展程序密钥，这证明扩展程序持有 token。扩展程序在收到 daemon 密封的 hello 时保存密钥。扩展程序一旦持有密钥，就只会以 `omw.v2` 连接；交握被拒时，连接会显示为已拒绝，直到重新配对浏览器。
+
+**交握。** 扩展程序发送它的临时密钥、静态密钥与 16 字节的 nonce。daemon 确认该静态密钥已为连接来源所属的浏览器登记（扩展程序正在登记时除外），然后回复自己的临时密钥与 nonce，或回复原因并关闭连接。双方计算 Noise KK 模式的四个 X25519 结果（临时对临时、临时对静态、静态对临时、静态对静态），再以 HKDF-SHA256 为每个方向导出一把 AES-256-GCM 密钥。token 是 HKDF 的 salt，info 绑定浏览器名称、双方临时密钥、双方静态密钥与双方 nonce 的 SHA-256 哈希。
+
+**帧。** 交握之后的每个帧（包括 hello）都是二进制消息：8 字节的序号，加上 JSON 帧的 AES-256-GCM 密文。nonce 由方向与序号组成。每一方只接受另一方的下一个序号，所以重送、遗失、重新排序或反射的帧都会使连接关闭；临时密钥则让一条连接的帧无法用在另一条连接。单一方向达到 2³² 个帧时连接会关闭，下一条连接使用新的密钥。
+
+**指纹。** `omw connection` 会输出 daemon 密钥指纹、已登记扩展程序密钥的指纹，以及每条现有连接的加密状态。扩展程序设置会显示目前连接的扩展程序密钥与 daemon 密钥指纹。指纹是公开密钥 SHA-256 的前 16 字节，以四个十六进制数字为一组。
+
+daemon 仍接受加密功能推出前的扩展程序版本以 `omw.v1` 连接，并以 `omw-token.<token>` 子协议中的 token 验证。没有密钥的扩展程序只在 daemon 的 `/ping` 未提供加密时（即加密功能推出前的 daemon 版本）使用它。`omw status` 与 `omw connection` 会把这类连接回报为未加密。
 
 ## 资源限制 [#resource-limits]
 

@@ -1,5 +1,12 @@
 {
   "peerVersions": "扩展程序 / daemon",
+  "channelLabel": "加密",
+  "channelEncrypted": "通过 omw.v2 以 AES-256-GCM 加密。请将密钥指纹与 omw connection 的输出比对。",
+  "channelPlain": "此连接未加密。请用 omw pair 产生的代码重新配对浏览器。",
+  "channelFailed": "加密交握失败：{reason}。请用 omw pair 产生的代码重新配对浏览器。",
+  "channelOff": "关闭",
+  "channelExtensionKey": "扩展程序密钥",
+  "channelDaemonKey": "daemon 密钥",
   "peerSame": "两个组件使用相同版本。",
   "peerSkew": "版本不同，仍可维持连接。",
   "peerSkewPopup": "扩展程序 {extension} 与 daemon {daemon} 的版本不同，仍可维持连接。",

@@ -86,9 +86,11 @@ test(
         paused,
       });
 
+    // The saved token connects unencrypted once, then each extension enrolls
+    // a channel key and reconnects encrypted; only those connections count.
     const connected = async () =>
       ((await daemon.status())?.browsers ?? [])
-        .filter((b) => b.connected)
+        .filter((b) => b.connected && b.channel === "omw.v2")
         .map((b) => b.browser)
         .sort();
     const browsersAre = (expected, label) =>

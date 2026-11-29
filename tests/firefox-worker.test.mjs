@@ -161,7 +161,11 @@ test("connection settings distinguish release skew, legacy and incompatible daem
     },
   );
   assert.equal(states.at(-1).versions.compatibility, "unknown-release");
-  assert.equal(ping.mock.callCount(), 1);
+  // One release lookup, after the encryption check before connecting.
+  assert.equal(
+    ping.mock.calls.filter((call) => call.arguments[1].credentials === "omit").length,
+    1,
+  );
   const { socket } = f.sockets[0];
   for (const [release, compatibility] of [
     [manifest.version, "same-release"],
@@ -205,14 +209,15 @@ for (const disconnected of [false, true]) {
     const initial = states.at(-1);
     assert.equal(initial.state, "connected");
     assert.equal(initial.versions.compatibility, "unknown-release");
-    assert.equal(fetch.mock.calls[0].arguments[0], "http://127.0.0.1:17373/ping");
-    assert.equal(fetch.mock.calls[0].arguments[1].headers, undefined);
+    const lookup = fetch.mock.calls.find((call) => call.arguments[1].credentials === "omit");
+    assert.equal(lookup.arguments[0], "http://127.0.0.1:17373/ping");
+    assert.equal(lookup.arguments[1].headers, undefined);
     if (disconnected) await f.sockets[0].socket.close();
     ping.resolve(Response.json({ name: "oh-my-webbridge", version: "0.1.0", protocol: 1 }));
     await setImmediate();
     const current = states.at(-1);
     if (disconnected) {
-      assert.equal(fetch.mock.calls[0].arguments[1].signal.aborted, true);
+      assert.equal(lookup.arguments[1].signal.aborted, true);
       assert.notEqual(current.state, "connected");
       assert.equal(current.versions, undefined);
     } else {

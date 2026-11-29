@@ -51,7 +51,8 @@ omw start                       start a background daemon (idempotent)
 omw stop                        stop this daemon gracefully; leaves tabs open
 omw status | doctor             authenticated diagnostics, one line per browser on stderr
 omw pair                        show a one-time code that pairs a browser extension
-omw connection                  print the private token for the extension
+omw connection                  print the private token, the key fingerprints and
+                                the encryption of each extension connection
 omw call [--browser chrome|firefox] [--timeout-ms N] SESSION ACTION [JSON|-]
                                 run one action (read JSON from stdin with -)
 omw service install             start the daemon at login (launchd, systemd or the
@@ -111,7 +112,7 @@ instead, or OMW_UPDATE=off to stop checking.`)
 	case "pair":
 		return pair(c)
 	case "connection":
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"endpoint": "ws://" + c.Address + "/extension", "token": c.Token, "protocol": bridge.Protocol})
+		return connection(c, os.Stdout, os.Stderr)
 	case "status", "doctor":
 		if args[0] == "doctor" {
 			fmt.Fprintln(os.Stderr, "config:", filepath.Join(c.Dir, "config.json"), "(keep private)")
@@ -430,6 +431,9 @@ func serve(c config.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	api := bridge.New(c)
+	if api.Channel, err = bridge.LoadChannel(c.Dir); err != nil {
+		return err
+	}
 	api.Shutdown = stop
 	var restarting atomic.Bool
 	api.Restart = func() {
