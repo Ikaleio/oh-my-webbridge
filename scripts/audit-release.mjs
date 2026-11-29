@@ -56,6 +56,28 @@ for (const os of ["darwin", "linux"])
         throw Error("wrong Mach-O architecture");
     });
   }
+// The .tar.gz archives for the install script hold the same files as the
+// .tar.zst archives.
+for (const os of ["darwin", "linux"])
+  for (const arch of ["arm64", "amd64"]) {
+    const name = `omw-${version}-${os}-${arch}`;
+    const gzip = join(root, `${name}.tar.gz`);
+    const listed = (await exec("tar", ["-tzf", gzip])).stdout.split("\n").filter(Boolean).sort();
+    await withTarZst(join(root, `${name}.tar.zst`), async (archive) => {
+      const expected = (await exec("tar", ["-tf", archive])).stdout
+        .split("\n")
+        .filter(Boolean)
+        .sort();
+      if (JSON.stringify(listed) !== JSON.stringify(expected))
+        throw Error(`${name}.tar.gz entries differ from the .tar.zst archive`);
+      const read = (args) => exec("tar", args, { encoding: "buffer", maxBuffer: 32 << 20 });
+      const [zst, gz] = await Promise.all([
+        read(["-xOf", archive, "bin/omw"]),
+        read(["-xOzf", gzip, "bin/omw"]),
+      ]);
+      if (!zst.stdout.equals(gz.stdout)) throw Error(`${name}.tar.gz holds a different bin/omw`);
+    });
+  }
 // PE machine types from the PE format specification.
 for (const [arch, machine] of [
   ["amd64", 0x8664],

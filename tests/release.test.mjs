@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { zipSync } from "fflate";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { documentation, renderNotes, releaseSection } from "../scripts/release.mjs";
-import { packTarZst, withTarZst } from "../scripts/archive.mjs";
+import { packTarGz, packTarZst, withTarZst } from "../scripts/archive.mjs";
 
 const fixtureEnv = {
   ...process.env,
@@ -781,6 +781,7 @@ async function auditFixture(t, prefix) {
         "bin",
         "licenses",
       ]);
+      await packTarGz(join(release, `omw-0.2.0-${os}-${arch}.tar.gz`), native, ["bin", "licenses"]);
     }
   // A minimal PE image: the MZ header points at a PE signature followed by
   // the machine type.
