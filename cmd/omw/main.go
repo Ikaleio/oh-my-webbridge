@@ -36,9 +36,7 @@ func main() {
 func run(args []string) error {
 	// The daemon logs instead; every other command starts with the reminder.
 	if len(args) == 0 || args[0] != "serve" {
-		if err := remind(os.Stderr); err != nil {
-			return err
-		}
+		remind(os.Stderr)
 	}
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "version") {
 		fmt.Println(bridge.Version)

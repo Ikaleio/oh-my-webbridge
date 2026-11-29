@@ -48,37 +48,35 @@ func executable() (string, error) {
 
 // remind prints the update reminder of update.json. It reads config.json
 // without creating it, so commands that need no configuration stay read-only.
-func remind(out io.Writer) error {
+// The reminder is advice: when the configuration, the mode or update.json
+// cannot be read, it prints nothing, and the commands that need the
+// configuration report the error themselves.
+func remind(out io.Writer) {
 	dir, err := config.Dir()
 	if err != nil {
-		return err
+		return
 	}
 	var settings struct {
 		Update string `json:"update"`
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return
 	}
-	if err == nil {
-		if err = json.Unmarshal(data, &settings); err != nil {
-			return fmt.Errorf("read config: %w", err)
-		}
+	if err == nil && json.Unmarshal(data, &settings) != nil {
+		return
 	}
 	mode, err := update.ParseMode(os.Getenv("OMW_UPDATE"), settings.Update)
 	if err != nil {
-		return err
+		return
 	}
 	state, err := update.ReadState(dir)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", update.StateFile, err)
+		return
 	}
-	notice := update.Notice(state, bridge.Version, mode)
-	if notice == "" {
-		return nil
+	if notice := update.Notice(state, bridge.Version, mode); notice != "" {
+		_, _ = io.WriteString(out, notice+"\n")
 	}
-	_, err = io.WriteString(out, notice+"\n")
-	return err
 }
 
 // updateLine prints the update mode and the last check for omw doctor.
