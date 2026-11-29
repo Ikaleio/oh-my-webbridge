@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.1](https://github.com/oh-my-webbridge/oh-my-webbridge/compare/v0.4.0...v0.4.1)
+
+<!-- omw-release: {"breaking":false,"security":false} -->
+
+### Improvements and fixes
+
+#### Take turns refreshing the agent skill on every platform
+
+`omw install-skill --refresh DIRECTORY` waits while another refresh of the same directory runs, through the lock file `DIRECTORY/.oh-my-webbridge.lock` beside the Skill, the same way on macOS, Linux and Windows. Native archives add the license texts of `github.com/gofrs/flock` and `golang.org/x/sys`, which the daemon includes for this lock. ([#82](https://github.com/oh-my-webbridge/oh-my-webbridge/pull/82))
+
+### Downloads
+
+Choose the native archive for your operating system and CPU and verify it against `SHA256SUMS`. The install script downloads and verifies the archive for you: `curl -fsSL https://oh-my-webbridge.github.io/install.sh | bash` on macOS, Linux, WSL and Git Bash, or `irm https://oh-my-webbridge.github.io/install.ps1 | iex` in Windows PowerShell. Windows archives are `.zip` files that hold `bin/omw.exe`. macOS and Linux archives come as `.tar.gz` and as `.tar.zst` with zstd level 3. Load the extracted Chrome MV3 directory in Chrome. The agent kit includes the SDK and guide.
+
+The release workflow submits `omw-0.4.1-chrome-mv3.zip` to the Chrome Web Store and the unsigned add-on to addons.mozilla.org; each store publishes the version after its review.
+
+Firefox release builds install `omw-0.4.1-firefox-mv3-unsigned.xpi` permanently only after it is signed. For development, load the extracted Firefox MV3 directory as a temporary add-on in `about:debugging`. See [Firefox installation](https://oh-my-webbridge.github.io/en/firefox/#install).
+
+Browser benchmarks report interface costs on a deterministic fixture; they do not establish real-site reliability. Platform acceptance and remaining differences are recorded in the repository.
+
 ## [0.4.0](https://github.com/oh-my-webbridge/oh-my-webbridge/compare/v0.3.1...v0.4.0)
 
 <!-- omw-release: {"breaking":false,"security":false} -->
