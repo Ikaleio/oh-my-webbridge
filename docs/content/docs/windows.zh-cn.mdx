@@ -40,7 +40,7 @@ omw start
 omw service install
 ```
 
-这个命令会在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下写入名为 `oh-my-webbridge` 的值，并立即启动 daemon。该值运行 `%SystemRoot%\System32\conhost.exe --headless "...\omw.exe" serve --home "..."`，所以登录时不会打开窗口，也不需要系统管理员权限。`omw service uninstall` 会移除该值并停止 daemon。详见 [CLI 参考](./reference/cli.mdx#service-install-and-uninstall)。
+这个命令会在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下写入名为 `oh-my-webbridge` 的值，并立即启动 daemon。该值以本机的路径运行 `"C:\Windows\System32\conhost.exe" --headless "...\omw.exe" serve --home "..."`，所以登录时不会打开窗口，也不需要系统管理员权限。`omw service uninstall` 会移除该值并停止 daemon。详见 [CLI 参考](./reference/cli.mdx#service-install-and-uninstall)。
 
 ## 为 Agent 选择 shell [#choose-a-shell-for-agents]
 

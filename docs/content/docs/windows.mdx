@@ -38,7 +38,7 @@ To start the daemon at login, run:
 omw service install
 ```
 
-The command writes the value `oh-my-webbridge` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` and starts the daemon now. The value runs `%SystemRoot%\System32\conhost.exe --headless "...\omw.exe" serve --home "..."`, so no window opens at login. It needs no administrator rights. `omw service uninstall` removes the value and stops the daemon. See the [CLI reference](./reference/cli.mdx#service-install-and-uninstall).
+The command writes the value `oh-my-webbridge` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` and starts the daemon now. The value runs `"C:\Windows\System32\conhost.exe" --headless "...\omw.exe" serve --home "..."` with the paths of this machine, so no window opens at login. It needs no administrator rights. `omw service uninstall` removes the value and stops the daemon. See the [CLI reference](./reference/cli.mdx#service-install-and-uninstall).
 
 ## Choose a shell for agents
 
