@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -38,7 +39,8 @@ func TestConcurrentFirstLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Mode().Perm() != 0600 {
+	// Windows keeps the token private through the ACL of the user profile.
+	if runtime.GOOS != "windows" && f.Mode().Perm() != 0600 {
 		t.Fatalf("token permissions: %o", f.Mode().Perm())
 	}
 }

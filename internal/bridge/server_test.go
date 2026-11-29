@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -675,6 +676,9 @@ func TestArtifactPathTakenDuringThePDFStream(t *testing.T) {
 func TestArtifactDestinationFailures(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root writes into read-only directories")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores the write bits of a directory")
 	}
 	data := json.RawMessage(`{"data":"aGVsbG8=","mimeType":"image/png"}`)
 	readOnly := filepath.Join(t.TempDir(), "read-only")

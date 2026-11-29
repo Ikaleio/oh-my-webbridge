@@ -149,15 +149,7 @@ func jsonOut(w http.ResponseWriter, code int, v any) {
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
-	var usage syscall.Rusage
-	peakRSS := int64(0)
-	if syscall.Getrusage(syscall.RUSAGE_SELF, &usage) == nil {
-		peakRSS = usage.Maxrss
-		if runtime.GOOS == "linux" {
-			peakRSS *= 1024
-		}
-	}
-	jsonOut(w, 200, map[string]any{"running": true, "version": Version, "protocol": Protocol, "extension_connected": s.Hub.Connected(), "browsers": s.Hub.Browsers(), "inflight": s.Hub.Inflight(), "uptime_seconds": int(time.Since(s.Started).Seconds()), "native_cdp": s.Config.CDP != "", "memory": map[string]any{"heap_alloc_bytes": mem.HeapAlloc, "heap_sys_bytes": mem.HeapSys, "peak_rss_bytes": peakRSS, "goroutines": runtime.NumGoroutine()}})
+	jsonOut(w, 200, map[string]any{"running": true, "version": Version, "protocol": Protocol, "extension_connected": s.Hub.Connected(), "browsers": s.Hub.Browsers(), "inflight": s.Hub.Inflight(), "uptime_seconds": int(time.Since(s.Started).Seconds()), "native_cdp": s.Config.CDP != "", "memory": map[string]any{"heap_alloc_bytes": mem.HeapAlloc, "heap_sys_bytes": mem.HeapSys, "peak_rss_bytes": peakRSS(), "goroutines": runtime.NumGoroutine()}})
 }
 
 // commandBody is the body of POST /command. Its timeoutMs hides the one of

@@ -58,6 +58,9 @@ func TestRefreshRestoresFilesOnWriteFailure(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can write to read-only directories")
 	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores the write bits of a directory")
+	}
 	parent := t.TempDir()
 	if err := Install(parent, false); err != nil {
 		t.Fatal(err)

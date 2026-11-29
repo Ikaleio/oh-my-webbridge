@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -1014,10 +1013,6 @@ func TestFirefoxUploadRejectsUnreadableFiles(t *testing.T) {
 	s, server := newServer(t, config.Config{})
 	_, firefoxSeen := connect(t, s, server, firefoxExtension, Packet{Browser: Firefox})
 	dir := t.TempDir()
-	fifo := filepath.Join(dir, "pipe")
-	if err := syscall.Mkfifo(fifo, 0600); err != nil {
-		t.Fatal(err)
-	}
 	sparse := func(name string, size int64) string {
 		path := filepath.Join(dir, name)
 		f, err := os.Create(path)
@@ -1042,13 +1037,21 @@ func TestFirefoxUploadRejectsUnreadableFiles(t *testing.T) {
 	}{
 		{"relative", "upload", map[string]any{"files": []string{"relative.txt"}}, "relative.txt"},
 		{"directory", "upload", map[string]any{"files": []string{dir}}, dir},
-		{"fifo", "upload", map[string]any{"files": []string{fifo}}, fifo},
 		{"missing", "upload", map[string]any{"files": []string{missing}}, missing},
 		{"one file over the limit", "upload", map[string]any{"files": []string{huge}}, huge},
 		{"total over the limit", "upload", map[string]any{"files": []string{first, second}}, second},
 		{"files not an array", "upload", map[string]any{"files": first}, "array"},
 		{"files missing", "upload", map[string]any{"selector": "#file"}, "array"},
 		{"batch step", "batch", map[string]any{"steps": []map[string]any{{"action": "click"}, {"action": "upload", "args": map[string]any{"files": []string{missing}}}}}, "batch step 2 of 2 (upload): read upload file " + missing},
+	}
+	// Windows has no named pipes in the file system namespace.
+	if fifo := makeFIFO(t, filepath.Join(dir, "pipe")); fifo != "" {
+		cases = append(cases, struct {
+			name    string
+			action  string
+			args    any
+			message string
+		}{"fifo", "upload", map[string]any{"files": []string{fifo}}, fifo})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
