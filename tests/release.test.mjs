@@ -819,6 +819,8 @@ async function auditFixture(t, prefix) {
       const native = await stage(`${os}-${arch}`, {
         "bin/omw": binary,
         "licenses/coder-websocket.txt": "license\n",
+        "licenses/gofrs-flock.txt": "license\n",
+        "licenses/golang-x-sys.txt": "license\n",
         "licenses/go.txt": "license\n",
       });
       await packTarZst(join(release, `omw-0.2.0-${os}-${arch}.tar.zst`), native, [
@@ -843,6 +845,8 @@ async function auditFixture(t, prefix) {
       zipSync({
         "bin/omw.exe": binary,
         "licenses/coder-websocket.txt": Buffer.from("license\n"),
+        "licenses/gofrs-flock.txt": Buffer.from("license\n"),
+        "licenses/golang-x-sys.txt": Buffer.from("license\n"),
         "licenses/go.txt": Buffer.from("license\n"),
       }),
     );
