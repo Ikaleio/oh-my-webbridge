@@ -140,16 +140,35 @@ async function checkFragments() {
   return names;
 }
 
+// A fragment that fixes a security issue carries <!-- security --> in its
+// body. Its notes move to the first group.
+const securityFix = (changeset) => /<!--\s*security\s*-->/u.test(changeset.summary);
+
+// The first line of the notes tells daemons whether the release has breaking
+// changes or security fixes. Daemons install other releases on their own and
+// remind users of these; see internal/update.
+export function releaseFlags(plan, release) {
+  return {
+    breaking: release.type === "major",
+    security: plan.changesets.some(
+      (c) => securityFix(c) && c.releases.some((r) => r.name === release.name),
+    ),
+  };
+}
+
 export function renderNotes(plan, release) {
   const groups = {
+    security: "Security fixes",
     major: "Breaking changes",
     minor: "New capabilities",
     patch: "Improvements and fixes",
   };
-  const lines = [];
+  const lines = [`<!-- omw-release: ${JSON.stringify(releaseFlags(plan, release))} -->`, ""];
   for (const type of Object.keys(groups)) {
-    const entries = plan.changesets.filter((c) =>
-      c.releases.some((r) => r.name === release.name && r.type === type),
+    const entries = plan.changesets.filter(
+      (c) =>
+        (type === "security") === securityFix(c) &&
+        c.releases.some((r) => r.name === release.name && (type === "security" || r.type === type)),
     );
     if (!entries.length) continue;
     lines.push(`### ${groups[type]}`, "");
