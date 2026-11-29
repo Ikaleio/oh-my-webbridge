@@ -1,5 +1,12 @@
 {
   "peerVersions": "擴充功能 / daemon",
+  "channelLabel": "加密",
+  "channelEncrypted": "透過 omw.v2 以 AES-256-GCM 加密。請將金鑰指紋與 omw connection 的輸出比對。",
+  "channelPlain": "此連線未加密。請用 omw pair 產生的代碼重新配對瀏覽器。",
+  "channelFailed": "加密交握失敗：{reason}。請用 omw pair 產生的代碼重新配對瀏覽器。",
+  "channelOff": "關閉",
+  "channelExtensionKey": "擴充功能金鑰",
+  "channelDaemonKey": "daemon 金鑰",
   "peerSame": "兩個元件使用相同版本。",
   "peerSkew": "版本不同，仍可維持連線。",
   "peerSkewPopup": "擴充功能 {extension} 與 daemon {daemon} 的版本不同，仍可維持連線。",

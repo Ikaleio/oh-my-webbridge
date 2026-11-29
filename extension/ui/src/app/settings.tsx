@@ -1,4 +1,9 @@
-import { peerMessage, validToken } from "@ext/status.ts";
+import {
+  peerMessage,
+  saveToken as storeToken,
+  validToken,
+  type ChannelStatus,
+} from "@ext/status.ts";
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 import type * as React from "react";
@@ -67,13 +72,40 @@ function Row({
 
 const masked = (token: string): string => `${token.slice(0, 4)}…${token.slice(-4)}`;
 
+// Encryption of the daemon connection. The fingerprints match the ones that
+// omw connection prints, so both ends can be compared.
+function ChannelRow({ channel }: { channel: ChannelStatus }): React.ReactElement {
+  const { t } = useI18n();
+  if (!channel.encrypted)
+    return (
+      <Row
+        label={t("channelLabel")}
+        description={
+          channel.error ? t("channelFailed", { reason: channel.error }) : t("channelPlain")
+        }
+      >
+        <span>{t("channelOff")}</span>
+      </Row>
+    );
+  return (
+    <Row label={t("channelLabel")} description={t("channelEncrypted")}>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+        <dt className="text-muted-foreground">{t("channelExtensionKey")}</dt>
+        <dd className="font-mono">{channel.extensionKey}</dd>
+        <dt className="text-muted-foreground">{t("channelDaemonKey")}</dt>
+        <dd className="font-mono">{channel.daemonKey}</dd>
+      </dl>
+    </Row>
+  );
+}
+
 function TokenRow(): React.ReactElement {
   const { t } = useI18n();
   const token = useToken();
   const [value, setValue] = useState("");
   const invalid = value !== "" && !validToken(value.trim());
   const saveToken = async (next: string): Promise<void> => {
-    await chrome.storage.local.set({ token: next, paused: false });
+    await storeToken(next);
     setValue("");
     toastManager.add({ title: t("tokenUpdated"), type: "success" });
   };
@@ -139,6 +171,7 @@ export function Settings(): React.ReactElement {
               </span>
             </Row>
           )}
+          {connection?.channel && <ChannelRow channel={connection.channel} />}
           <Row description={t("pauseDescription")} htmlFor="paused" label={t("pauseLabel")}>
             <Switch
               checked={connection?.state === "paused"}
