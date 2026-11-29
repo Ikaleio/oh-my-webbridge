@@ -236,7 +236,7 @@ omw install-skill DIRECTORY
 omw skill
 ```
 
-`install-skill` installs the guide and its offline references under `DIRECTORY/oh-my-webbridge/`. Use `omw install-skill --refresh DIRECTORY` after updating the binary to replace the bundled paths while preserving other files.
+`install-skill` installs the guide and its offline references under `DIRECTORY/oh-my-webbridge/`. Use `omw install-skill --refresh DIRECTORY` after updating the binary to replace the bundled paths while preserving other files. Concurrent refreshes of one directory take turns through the lock file `DIRECTORY/.oh-my-webbridge.lock`.
 
 `skill` prints the same guide to stdout.
 

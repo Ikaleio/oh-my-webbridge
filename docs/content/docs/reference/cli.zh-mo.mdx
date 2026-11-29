@@ -238,7 +238,7 @@ omw install-skill DIRECTORY
 omw skill
 ```
 
-`install-skill` 會將指南和離線參考文件安裝到 `DIRECTORY/oh-my-webbridge/`。更新執行檔後，使用 `omw install-skill --refresh DIRECTORY` 更新內附文件，並保留其他檔案。
+`install-skill` 會將指南和離線參考文件安裝到 `DIRECTORY/oh-my-webbridge/`。更新執行檔後，使用 `omw install-skill --refresh DIRECTORY` 更新內附文件，並保留其他檔案。同一目錄的多個更新會透過鎖定檔 `DIRECTORY/.oh-my-webbridge.lock` 依序進行。
 
 `skill` 把同一份指南印到 stdout。
 
