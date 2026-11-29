@@ -1,0 +1,145 @@
+---
+title: Windows
+icon: Monitor
+description: Install and run oh-my-webbridge on Windows, and choose a shell that passes JSON and paths to omw without damage.
+---
+
+oh-my-webbridge runs on Windows with the same daemon, extensions and commands as macOS and Linux. The daemon `omw.exe` and the browser run on Windows. Agents can call `omw` from WSL2, Git Bash or Python 3. Agents must not pass JSON arguments to `omw` from PowerShell; see [Choose a shell for agents](#choose-a-shell-for-agents).
+
+## Requirements
+
+- Windows 10 22H2 or later, or Windows 11, on x64 or Arm64.
+- Chrome 156 or later, or Firefox 153 or later, on the same computer.
+- Windows PowerShell 5.1 or PowerShell 7 for `install.ps1`. `install.sh` runs from Git Bash or WSL.
+
+Each release ships `omw-<version>-windows-amd64.zip` and `omw-<version>-windows-arm64.zip`. Both hold `bin/omw.exe`.
+
+## Install
+
+Follow the [install script](./getting-started.mdx#install-the-daemon) in Getting started. On Windows the script:
+
+- installs `omw.exe` to `%LOCALAPPDATA%\Programs\oh-my-webbridge`, or to the directory of `-InstallDir` or `--dir`;
+- adds that directory to the Windows user `Path`, which new terminals pick up;
+- links `~/.local/bin/omw` to the Windows `omw.exe` when it runs from WSL.
+
+The configuration directory is `%AppData%\oh-my-webbridge`. It holds `config.json` (with the token), `daemon.log` and `artifacts\`. Keep the token out of logs and chat.
+
+## Start the daemon
+
+```powershell
+omw start
+```
+
+`omw start` runs the daemon without a console window. The daemon leaves the job object of the terminal or SSH session that started it, so closing that terminal does not stop it.
+
+To start the daemon at login, run:
+
+```powershell
+omw service install
+```
+
+The command writes the value `oh-my-webbridge` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` and starts the daemon now. The value runs `"C:\Windows\System32\conhost.exe" --headless "...\omw.exe" serve --home "..."` with the paths of this machine, so no window opens at login. It needs no administrator rights. `omw service uninstall` removes the value and stops the daemon. See the [CLI reference](./reference/cli.mdx#service-install-and-uninstall).
+
+## Choose a shell for agents
+
+`omw call SESSION ACTION [JSON|-]` takes the arguments as a JSON object, or reads the object from stdin when the argument is `-`. Quoting decides whether the object arrives intact. Use the first shell in this list that your agent can run:
+
+1. [WSL2](#wsl2) (recommended). Bash quoting works, and the daemon still runs on Windows.
+2. [Git Bash](#git-bash). Bash quoting, with path rewriting to watch for.
+3. [Python 3](#python-3). No shell quoting at all.
+
+<Callout type="error" title="Do not pass JSON arguments to omw from PowerShell">
+
+Windows PowerShell 5.1 passes arguments to native programs without escaping the double quotes inside them. This line
+
+```powershell
+omw call research navigate '{"url":"https://example.com"}'
+```
+
+reaches `omw` as `{url:https://example.com}` and fails with `omw: args must be a JSON object`. PowerShell 7.3 and later changed how native arguments are passed (`$PSNativeCommandArgumentPassing`), so the same line behaves differently across versions. In double-quoted strings, `$` expands variables and the backtick is the escape character, which differs from bash.
+
+If the agent's shell tool runs only PowerShell, have it run `wsl -e bash -lc "..."` or `bash` from Git for Windows on a script file, or run `python file.py`. People can use PowerShell for `install.ps1` and for commands without JSON: `omw start`, `omw status`, `omw pair` and `omw doctor`.
+
+</Callout>
+
+## WSL2
+
+Run the daemon on Windows, next to the browser. In WSL, run `omw` (the link that `install.sh` creates) or `omw.exe` through WSL interop.
+
+Do not install a Linux build of `omw` in WSL for this purpose. In the default NAT networking of WSL2, `127.0.0.1` inside WSL is not the `127.0.0.1` of Windows, so a Linux `omw` cannot reach the Windows daemon. The browser on Windows also cannot read Linux paths.
+
+Pass the JSON on stdin with a quoted heredoc, so neither bash nor interop changes the quotes:
+
+```sh
+omw call research navigate - <<'JSON'
+{"url":"https://example.com"}
+JSON
+```
+
+The daemon and the browser read and write Windows paths:
+
+- Convert every path you pass: `path` of `screenshot` and `save_as_pdf`, `files` of `upload`, and the directory of `install-skill`. `wslpath -w` prints the Windows form. In a JSON string, write that form with doubled backslashes, or use `wslpath -m`, which prints `C:/Users/me/page.png`.
+- Convert every path that comes back with `wslpath -u` before reading it in WSL. The `path` in a `screenshot` reply is a Windows path, for example under `artifacts\` of the configuration directory:
+
+```sh
+wslpath -u 'C:\Users\me\AppData\Roaming\oh-my-webbridge\artifacts\x.png'
+# /mnt/c/Users/me/AppData/Roaming/oh-my-webbridge/artifacts/x.png
+```
+
+```sh
+omw install-skill "$(wslpath -w ~/.agents/skills)"
+```
+
+## Git Bash
+
+Git Bash (Git for Windows) finds `omw.exe` on the user `Path`. Pass JSON on stdin as in WSL:
+
+```sh
+omw call research navigate - <<'JSON'
+{"url":"https://example.com"}
+JSON
+```
+
+- MSYS rewrites command-line arguments that look like POSIX paths. An argument that starts with `/` becomes `C:/Program Files/Git/...`. JSON on stdin is never rewritten. Set `MSYS_NO_PATHCONV=1` for a command whose argument must start with `/`.
+- Convert paths with `cygpath -w`.
+- In JSON strings, write Windows paths with forward slashes (`C:/Users/me/page.png`) or doubled backslashes.
+
+## Python 3
+
+Call `omw` with a list of arguments and the JSON on stdin. Put the code in a `.py` file and run `python file.py`. Do not use `python -c "..."` from PowerShell, which brings PowerShell quoting back.
+
+```python
+import json, subprocess
+
+def omw(session, action, **args):
+    done = subprocess.run(
+        ["omw", "call", session, action, "-"],
+        input=json.dumps(args),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    reply = json.loads(done.stdout) if done.stdout else {}
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr.strip() or reply)
+    return reply["result"]
+
+print(omw("research", "navigate", url="https://example.com"))
+```
+
+`json.dumps` escapes backslashes, so Windows paths can go in as they are.
+
+## Troubleshooting
+
+- `omw doctor` prints the configuration path, the status JSON and one line per browser. Run it first.
+- `%AppData%\oh-my-webbridge\daemon.log` holds the daemon output.
+- `omw start` reports `port occupied or credential mismatch` when another daemon, or a daemon with another `OMW_HOME`, holds `127.0.0.1:17373`. Stop it with `omw stop`, using the same `OMW_HOME` it started with.
+- Running the install script over a running daemon is safe: the script stops the daemon, replaces the binary and starts it again.
+
+## Uninstall
+
+1. Run `omw service uninstall` if you installed the login entry.
+2. Run `omw stop`.
+3. Delete `%LOCALAPPDATA%\Programs\oh-my-webbridge` and `%AppData%\oh-my-webbridge`.
+4. Remove `%LOCALAPPDATA%\Programs\oh-my-webbridge` from the user `Path` in **Environment Variables**.
+5. Remove the extension from Chrome or Firefox.
