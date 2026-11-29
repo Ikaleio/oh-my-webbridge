@@ -16,13 +16,12 @@ import {
   generateChannelKey,
   startHandshake,
   validChannel,
-  validKey,
   type ChannelKeys,
   type Sealer,
 } from "./channel.js";
 import manifest from "../../package.json" with { type: "json" };
 import {
-  daemonOrigin,
+  daemonOffersChannel,
   daemonRunning,
   readDaemonRelease,
   validToken,
@@ -319,9 +318,15 @@ async function connect(): Promise<void> {
       return;
     }
     // A paired key pins the connection to omw.v2, which keeps the token off
-    // the socket. Without one, the extension connects with the token and
-    // enrolls a key once the daemon offers encryption.
-    const keys = validChannel(settings.channel) ? settings.channel : undefined;
+    // the socket. An extension paired by token alone enrolls a new key in the
+    // encrypted handshake when the daemon offers it, and connects with the
+    // token in the omw.v1 subprotocol to a daemon that does not.
+    const pinned = validChannel(settings.channel) ? settings.channel : undefined;
+    const enrolling =
+      !pinned && (await daemonOffersChannel()) ? await generateChannelKey() : undefined;
+    if (revision !== settingsRevision) return;
+    const keys = pinned ?? enrolling;
+    let enrolled: ChannelKeys | undefined;
     let opened = false;
     let mismatch: PeerVersions | undefined;
     let releaseLookup: AbortController | undefined;
@@ -367,21 +372,30 @@ async function connect(): Promise<void> {
         connection.close(closeInternal, "session state unavailable");
         return;
       }
-      let sealer: Sealer;
+      let secured: { sealer: Sealer; daemonKey: string };
       try {
-        sealer = await handshake.finish(reply, token, greeting.browser);
+        secured = await handshake.finish(reply, token, greeting.browser);
       } catch (error) {
         channelStatus = { encrypted: false, error: (error as Error).message };
         throw error;
       }
-      open = sealer.open;
-      senders.set(connection, channelSender(connection, sealer.seal));
+      open = secured.sealer.open;
+      senders.set(connection, channelSender(connection, secured.sealer.seal));
+      if (enrolling) enrolled = { ...enrolling, daemonKey: secured.daemonKey };
       const [extensionKey, daemonKey] = await Promise.all([
         fingerprint(keys.publicKey),
-        fingerprint(keys.daemonKey),
+        fingerprint(secured.daemonKey),
       ]);
       channelStatus = { encrypted: true, extensionKey, daemonKey };
       emit({ ...greeting, extensionVersion }, connection);
+    };
+    // The daemon's sealed hello confirms that it recorded the enrolled key,
+    // which pins later connections to omw.v2.
+    const saveEnrolled = async (): Promise<void> => {
+      const channel = enrolled;
+      enrolled = undefined;
+      if (!channel || revision !== settingsRevision) return;
+      await chrome.storage.local.set({ channel });
     };
     connection.onmessage = (event: MessageEvent<string | ArrayBuffer>): void => {
       lastTraffic = Date.now();
@@ -415,8 +429,11 @@ async function connect(): Promise<void> {
         if (message.type === "hello") {
           if (!keys) {
             channelStatus = { encrypted: false };
-            if (message.channel === channelVersion) void upgrade(connection, token, revision);
+            if (message.channel === channelVersion) void switchToChannel(connection);
           }
+          void saveEnrolled().catch((error: Error) =>
+            console.error("save the channel keys", error.message),
+          );
           if (message.protocol !== 1) {
             mismatch = {
               extension: extensionVersion,
@@ -530,39 +547,20 @@ async function connect(): Promise<void> {
   }
 }
 
-// Enrolls a key for an extension that paired before encryption, then
-// reconnects on omw.v2. The token authenticates the enrollment, as it does
-// the unencrypted connection whose hello offered it.
-let upgrading = false;
-async function upgrade(connection: WebSocket, token: string, revision: number): Promise<void> {
-  if (upgrading) return;
-  upgrading = true;
-  try {
-    const key = await generateChannelKey();
-    const response = await fetch(`${daemonOrigin}/enroll`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ key: key.publicKey }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const { key: daemonKey } = (await response.json()) as { key?: unknown };
-    if (!validKey(daemonKey)) throw new Error("the daemon returned a malformed key");
-    if (revision !== settingsRevision) return;
-    const channel: ChannelKeys = { ...key, daemonKey };
-    await chrome.storage.local.set({ channel });
-    attempt = 0;
-    // Commands in flight finish on this connection first.
-    while (jobs.size > 0 && socket === connection)
-      await new Promise((done) => setTimeout(done, 100));
-    if (socket === connection) connection.close(1000, "switching to an encrypted connection");
-  } catch (error) {
-    console.error("enroll a channel key", (error as Error).message);
-  } finally {
-    upgrading = false;
-  }
+// Reconnects an unencrypted connection whose daemon offers encryption; the
+// next connection enrolls a key in the encrypted handshake. Commands in
+// flight finish on this connection first. A worker switches once, so a
+// daemon that offers encryption on the socket but not on /ping keeps its
+// unencrypted connection.
+let switched = false;
+async function switchToChannel(connection: WebSocket): Promise<void> {
+  if (switched) return;
+  switched = true;
+  while (jobs.size > 0 && socket === connection) await new Promise((done) => setTimeout(done, 100));
+  if (socket !== connection) return;
+  attempt = 0;
+  connection.close(1000, "switching to an encrypted connection");
 }
-
 // Registers the reconnect listeners and opens the daemon connection. Call it
 // once from the background entry point, synchronously at top level, so the
 // listeners exist before the browser delivers the event that woke it.

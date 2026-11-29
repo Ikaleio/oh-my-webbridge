@@ -46,6 +46,7 @@ function daemonHandshake(daemon, message, browser = "chrome") {
     version: 1,
     key: publicRaw(ephemeral.publicKey),
     nonce: randomBytes(16).toString("base64url"),
+    ...(client.enroll ? { static: publicRaw(daemon.publicKey) } : {}),
   };
   const clientEphemeral = publicKey(client.key);
   const clientStatic = publicKey(client.static);
@@ -114,7 +115,9 @@ test("the extension and the daemon derive the same keys and refuse replayed or f
   const peer = daemonHandshake(daemon, started.message);
   assert.equal(peer.client.static, keys.publicKey);
   assert.equal(JSON.stringify(started.message).includes(token), false);
-  const sealer = await started.finish(peer.reply, token, "chrome");
+  const { sealer, daemonKey } = await started.finish(peer.reply, token, "chrome");
+  assert.equal(daemonKey, keys.daemonKey);
+  assert.equal(JSON.parse(started.message).enroll, undefined);
   const hello = await sealer.seal('{"type":"hello"}');
   assert.equal(peer.open(hello), '{"type":"hello"}');
   assert.equal(peer.open(await sealer.seal("é ✓")), "é ✓");
@@ -145,7 +148,7 @@ test("a wrong token, a wrong browser or another daemon key fails the first frame
   ]) {
     const started = await startHandshake({ ...keys, daemonKey });
     const peer = daemonHandshake(daemon, started.message);
-    const sealer = await started.finish(peer.reply, tokenUsed, browser);
+    const { sealer } = await started.finish(peer.reply, tokenUsed, browser);
     const frame = await sealer.seal("hello");
     assert.throws(() => peer.open(frame), /unable to authenticate|Unsupported state/u, name);
   }
@@ -160,13 +163,34 @@ test("a wrong token, a wrong browser or another daemon key fails the first frame
   );
 });
 
+test("an enrolling extension takes the daemon key from the handshake", async () => {
+  const daemon = generateKeyPairSync("x25519");
+  const key = await generateChannelKey();
+  const started = await startHandshake(key);
+  const peer = daemonHandshake(daemon, started.message);
+  assert.equal(peer.client.enroll, true);
+  assert.equal(peer.client.static, key.publicKey);
+  const { sealer, daemonKey } = await started.finish(peer.reply, token, "chrome");
+  assert.equal(daemonKey, publicRaw(daemon.publicKey));
+  assert.equal(peer.open(await sealer.seal("hello")), "hello");
+  // A reply without the daemon key does not complete the enrollment.
+  const again = await startHandshake(key);
+  const plain = JSON.parse(daemonHandshake(daemon, again.message).reply);
+  delete plain.static;
+  await assert.rejects(
+    again.finish(JSON.stringify(plain), token, "chrome"),
+    /invalid daemon handshake/u,
+  );
+});
+
 test("fingerprints match the daemon's format", async () => {
   assert.equal(await fingerprint("A".repeat(43)), "6668 7aad f862 bd77 6c8f c18b 8e9f 8e20");
 });
 
 // Starts the Chrome worker with keys saved and a daemon connection whose
 // other end is daemonHandshake.
-async function worker(t, name, local) {
+// fetch answers the daemon's /ping; the default is a daemon without it.
+async function worker(t, name, local, fetch = async () => new Response(null, { status: 404 })) {
   const noopEvent = () => ({ addListener() {} });
   const sockets = [];
   const writes = [];
@@ -174,6 +198,7 @@ async function worker(t, name, local) {
   const originalChrome = globalThis.chrome;
   const originalSocket = globalThis.WebSocket;
   const originalFetch = globalThis.fetch;
+  globalThis.fetch = fetch;
   let session = {};
   globalThis.chrome = {
     storage: {
@@ -319,19 +344,72 @@ test("a paired extension connects encrypted and keeps the token off the socket",
   assert.deepEqual(socket.closes[0], { code: 4008, reason: "channel failure" });
 });
 
-test("an extension paired before encryption enrolls a key and reconnects encrypted", async (t) => {
-  const { daemon } = await pairedKeys();
-  const enrolled = [];
-  const local = { token };
-  const { sockets, writes } = await worker(t, "upgrade", local);
-  globalThis.fetch = async (url, options) => {
-    assert.equal(url, "http://127.0.0.1:17373/enroll");
-    assert.equal(options.headers.Authorization, `Bearer ${token}`);
-    enrolled.push(JSON.parse(options.body).key);
-    return Response.json({ key: publicRaw(daemon.publicKey) });
-  };
+const offering = (channel) => async (url, options) => {
+  assert.equal(url, "http://127.0.0.1:17373/ping");
+  assert.equal(options.headers, undefined);
+  return channel()
+    ? Response.json({ name: "oh-my-webbridge", version: manifest.version, protocol: 1, channel: 1 })
+    : new Response(null, { status: 404 });
+};
+
+const tokenFree = (socket) => {
+  assert.equal(socket.protocols.join(" ").includes(token), false);
+  for (const frame of socket.sent) {
+    const text = typeof frame === "string" ? frame : Buffer.from(frame).toString("latin1");
+    assert.equal(text.includes(token), false);
+  }
+};
+
+test("an extension paired by token alone enrolls a key in the encrypted handshake", async (t) => {
+  const daemon = generateKeyPairSync("x25519");
+  const { sockets, writes } = await worker(
+    t,
+    "enroll",
+    { token },
+    offering(() => true),
+  );
+  const socket = await until(() => sockets[0]?.sent.length && sockets[0], "handshake");
+  assert.deepEqual(socket.protocols, [channelSubprotocol]);
+  const peer = daemonHandshake(daemon, socket.sent[0]);
+  assert.equal(peer.client.enroll, true);
+  socket.onmessage({ data: peer.reply });
+  await until(() => socket.sent.length > 1, "sealed hello");
+  assert.equal(JSON.parse(peer.open(socket.sent[1])).type, "hello");
+  assert.equal(
+    writes.some((write) => write.channel),
+    false,
+    "keys wait for the daemon's hello",
+  );
+  socket.onmessage({
+    data: peer.seal(
+      JSON.stringify({ type: "hello", protocol: 1, daemonVersion: manifest.version }),
+    ),
+  });
+  const saved = await until(() => writes.find((write) => write.channel)?.channel, "saved keys");
+  assert.equal(saved.publicKey, peer.client.static);
+  assert.equal(saved.daemonKey, publicRaw(daemon.publicKey));
+  tokenFree(socket);
+  // The saved keys pin the next connection.
+  socket.close();
+  const next = await until(() => sockets[1]?.sent.length && sockets[1], "reconnect");
+  assert.deepEqual(next.protocols, [channelSubprotocol]);
+  const pinned = JSON.parse(next.sent[0]);
+  assert.equal(pinned.enroll, undefined);
+  assert.equal(pinned.static, saved.publicKey);
+  tokenFree(next);
+});
+
+test("an unencrypted connection whose daemon offers encryption reconnects to enroll", async (t) => {
+  let offered = false;
+  const { sockets } = await worker(
+    t,
+    "switch",
+    { token },
+    offering(() => offered),
+  );
   const plain = await until(() => sockets[0]?.sent.length && sockets[0], "hello");
   assert.deepEqual(plain.protocols, ["omw.v1", `omw-token.${token}`]);
+  offered = true;
   plain.onmessage({
     data: JSON.stringify({
       type: "hello",
@@ -342,10 +420,9 @@ test("an extension paired before encryption enrolls a key and reconnects encrypt
   });
   await until(() => plain.closes.length, "switch");
   assert.deepEqual(plain.closes[0], { code: 1000, reason: "switching to an encrypted connection" });
-  assert.equal(writes.at(-1).channel.publicKey, enrolled[0]);
-  assert.equal(writes.at(-1).channel.daemonKey, publicRaw(daemon.publicKey));
   const encrypted = await until(() => sockets[1]?.sent.length && sockets[1], "reconnect");
   assert.deepEqual(encrypted.protocols, [channelSubprotocol]);
-  assert.equal(JSON.parse(encrypted.sent[0]).static, enrolled[0]);
+  assert.equal(JSON.parse(encrypted.sent[0]).enroll, true);
+  tokenFree(encrypted);
   await setImmediate();
 });

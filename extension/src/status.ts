@@ -1,7 +1,7 @@
 // State that the background publishes for the toolbar icon, the popup and the
 // app page. The background owns every write; the pages only read it, except
 // for the token and preferences in chrome.storage.local.
-import { generateChannelKey, validKey, type ChannelKeys } from "./channel.js";
+import { channelVersion, generateChannelKey, validKey, type ChannelKeys } from "./channel.js";
 import type { LanguageChoice } from "./i18n.js";
 
 export const daemonOrigin = "http://127.0.0.1:17373";
@@ -96,6 +96,23 @@ export async function daemonRunning(signal?: AbortSignal): Promise<boolean> {
     return response.ok;
   } catch {
     // A refused connection or timeout means no daemon is listening.
+    return false;
+  }
+}
+
+// Whether the daemon on /ping accepts encrypted connections (omw.v2).
+export async function daemonOffersChannel(): Promise<boolean> {
+  try {
+    const response = await fetch(`${daemonOrigin}/ping`, {
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!response.ok) return false;
+    const status = (await response.json()) as { channel?: number } | null;
+    return status?.channel === channelVersion;
+  } catch {
+    // No daemon, or a daemon whose /ping is not JSON.
     return false;
   }
 }

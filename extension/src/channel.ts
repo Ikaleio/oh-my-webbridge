@@ -74,6 +74,7 @@ type Handshake = {
   key: string;
   static?: string;
   nonce: string;
+  enroll?: boolean;
   reason?: string;
 };
 
@@ -135,10 +136,18 @@ function sealer(send: CryptoKey, recv: CryptoKey): Sealer {
 
 // Starts a handshake: message is the first frame to send, and finish turns
 // the daemon's reply into the connection's sealer. A daemon that refuses the
-// handshake replies with a reason, which finish throws.
-export async function startHandshake(keys: ChannelKeys): Promise<{
+// handshake replies with a reason, which finish throws. Keys without a daemon
+// key enroll the extension key: the daemon sends its key in the reply and
+// records the extension key once the sealed hello proves the token.
+export async function startHandshake(
+  keys: Omit<ChannelKeys, "daemonKey"> & { daemonKey?: string },
+): Promise<{
   message: string;
-  finish: (reply: string, token: string, browser: string) => Promise<Sealer>;
+  finish: (
+    reply: string,
+    token: string,
+    browser: string,
+  ) => Promise<{ sealer: Sealer; daemonKey: string }>;
 }> {
   const ephemeral = (await crypto.subtle.generateKey(x25519, true, [
     "deriveBits",
@@ -149,6 +158,7 @@ export async function startHandshake(keys: ChannelKeys): Promise<{
     key: encode64(new Uint8Array(await crypto.subtle.exportKey("raw", ephemeral.publicKey))),
     static: keys.publicKey,
     nonce: encode64(crypto.getRandomValues(new Uint8Array(16))),
+    ...(keys.daemonKey ? {} : { enroll: true }),
   };
   return {
     message: JSON.stringify(client),
@@ -156,14 +166,20 @@ export async function startHandshake(keys: ChannelKeys): Promise<{
       const server = JSON.parse(reply) as Partial<Handshake>;
       if (server.type !== "handshake") throw new Error("the daemon did not answer the handshake");
       if (server.reason) throw new Error(server.reason);
-      if (server.version !== channelVersion || !validKey(server.key) || !server.nonce)
+      const daemonKey = keys.daemonKey ?? server.static;
+      if (
+        server.version !== channelVersion ||
+        !validKey(server.key) ||
+        !validKey(daemonKey) ||
+        !server.nonce
+      )
         throw new Error("invalid daemon handshake");
       const staticKey = await crypto.subtle.importKey("jwk", keys.privateKey, x25519, false, [
         "deriveBits",
       ]);
       const [serverEphemeral, serverStatic] = await Promise.all([
         importPublic(server.key),
-        importPublic(keys.daemonKey),
+        importPublic(daemonKey),
       ]);
       const ikm = new Uint8Array(128);
       const results = await Promise.all([
@@ -181,7 +197,7 @@ export async function startHandshake(keys: ChannelKeys): Promise<{
         client.nonce,
         server.key,
         server.nonce,
-        keys.daemonKey,
+        daemonKey,
       ].map((part) => encoder.encode(part));
       const transcript = new Uint8Array(parts.reduce((size, part) => size + 4 + part.length, 0));
       let at = 0;
@@ -207,7 +223,10 @@ export async function startHandshake(keys: ChannelKeys): Promise<{
       );
       const aes = (bytes: Uint8Array<ArrayBuffer>, usage: KeyUsage) =>
         crypto.subtle.importKey("raw", bytes, "AES-GCM", false, [usage]);
-      return sealer(await aes(okm.slice(0, 32), "encrypt"), await aes(okm.slice(32), "decrypt"));
+      return {
+        sealer: sealer(await aes(okm.slice(0, 32), "encrypt"), await aes(okm.slice(32), "decrypt")),
+        daemonKey,
+      };
     },
   };
 }
