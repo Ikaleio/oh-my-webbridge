@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 )
+
+const label = "app.oh-my-webbridge"
 
 func escapeXML(s string) string {
 	var out bytes.Buffer
@@ -21,13 +24,29 @@ func systemdQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`, "\n", `\n`, "\r", `\r`).Replace(s) + `"`
 }
 
+// windowsQuote quotes one argument of a Windows command line. Backslashes
+// before the closing quote are doubled so they stay literal; a path cannot
+// contain a double quote.
+func windowsQuote(s string) (string, error) {
+	if strings.ContainsAny(s, "\"\r\n") {
+		return "", fmt.Errorf("unsupported character in %q", s)
+	}
+	trailing := len(s) - len(strings.TrimRight(s, `\`))
+	return `"` + s + strings.Repeat(`\`, trailing) + `"`, nil
+}
+
+// Template returns the login entry for platform: a launchd property list, a
+// systemd user unit, or the command of the Windows Run key value. On Windows
+// the daemon runs under a headless console host, so no window opens at login,
+// and --home passes the configuration directory that the Run key cannot set
+// as an environment variable.
 func Template(platform, executable, dir string) (string, error) {
 	switch platform {
 	case "darwin":
 		return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>Label</key><string>app.oh-my-webbridge</string>
+<key>Label</key><string>`+label+`</string>
 <key>ProgramArguments</key><array><string>%s</string><string>serve</string></array>
 <key>EnvironmentVariables</key><dict><key>OMW_HOME</key><string>%s</string></dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
@@ -39,7 +58,7 @@ func Template(platform, executable, dir string) (string, error) {
 `, escapeXML(executable), escapeXML(dir)), nil
 	case "linux":
 		return fmt.Sprintf(`[Unit]
-Description=oh-my-webbridge local Chrome bridge
+Description=oh-my-webbridge local browser bridge
 After=network.target
 StartLimitIntervalSec=60
 StartLimitBurst=5
@@ -55,11 +74,31 @@ NoNewPrivileges=true
 [Install]
 WantedBy=default.target
 `, systemdQuote(executable), systemdQuote("OMW_HOME="+dir)), nil
+	case "windows":
+		exe, err := windowsQuote(executable)
+		if err != nil {
+			return "", err
+		}
+		home, err := windowsQuote(dir)
+		if err != nil {
+			return "", err
+		}
+		return `%SystemRoot%\System32\conhost.exe --headless ` + exe + ` serve --home ` + home, nil
 	default:
-		return "", fmt.Errorf("only macOS and Linux are supported")
+		return "", fmt.Errorf("login services are supported on macOS, Linux and Windows, not %s", platform)
 	}
 }
 
+// entry is the file of the launchd or systemd login entry.
+func entry(home string) string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "LaunchAgents", label+".plist")
+	}
+	return filepath.Join(home, ".config", "systemd", "user", "oh-my-webbridge.service")
+}
+
+// Install registers the daemon to start at login. launchd and systemd also
+// start it now; installing again replaces the entry.
 func Install(dir string) error {
 	executable, err := os.Executable()
 	if err != nil {
@@ -73,16 +112,14 @@ func Install(dir string) error {
 	if err != nil {
 		return err
 	}
+	if runtime.GOOS == "windows" {
+		return setRunValue(content)
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	var path string
-	if runtime.GOOS == "darwin" {
-		path = filepath.Join(home, "Library", "LaunchAgents", "app.oh-my-webbridge.plist")
-	} else {
-		path = filepath.Join(home, ".config", "systemd", "user", "oh-my-webbridge.service")
-	}
+	path := entry(home)
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -90,13 +127,49 @@ func Install(dir string) error {
 		return err
 	}
 	if runtime.GOOS == "darwin" {
-		return run("launchctl", "bootstrap", "gui/"+strconv.Itoa(os.Getuid()), path)
+		domain := "gui/" + strconv.Itoa(os.Getuid())
+		// A loaded entry must be unloaded before launchd reads the new file.
+		_ = exec.Command("launchctl", "bootout", domain+"/"+label).Run()
+		return run("launchctl", "bootstrap", domain, path)
 	}
 	if err = run("systemctl", "--user", "daemon-reload"); err != nil {
 		return err
 	}
 	return run("systemctl", "--user", "enable", "--now", "oh-my-webbridge.service")
 }
+
+// Uninstall removes the login entry. launchd and systemd stop the daemon they
+// started; on Windows the caller stops a running daemon.
+func Uninstall() error {
+	if runtime.GOOS == "windows" {
+		return deleteRunValue()
+	}
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		return fmt.Errorf("login services are supported on macOS, Linux and Windows, not %s", runtime.GOOS)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	path := entry(home)
+	if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("no login service is installed at %s", path)
+	} else if err != nil {
+		return err
+	}
+	if runtime.GOOS == "darwin" {
+		_ = exec.Command("launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+label).Run()
+		return os.Remove(path)
+	}
+	if err = run("systemctl", "--user", "disable", "--now", "oh-my-webbridge.service"); err != nil {
+		return err
+	}
+	if err = os.Remove(path); err != nil {
+		return err
+	}
+	return run("systemctl", "--user", "daemon-reload")
+}
+
 func run(name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Stdout = os.Stdout
