@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,7 +17,16 @@ import (
 )
 
 // DefaultURL lists the published releases of the project, newest first.
-const DefaultURL = "https://api.github.com/repos/oh-my-webbridge/oh-my-webbridge/releases?per_page=30"
+const DefaultURL = "https://api.github.com/repos/oh-my-webbridge/oh-my-webbridge/releases"
+
+// The release list is read in pages of pageSize releases until a page
+// reaches the running release, so the flags of every newer release are
+// known. A list longer than maxPages pages is an error, and nothing is
+// installed.
+const (
+	pageSize = 100
+	maxPages = 10
+)
 
 // Release is one published release.
 type Release struct {
@@ -51,25 +61,52 @@ var (
 	breakingHeading  = regexp.MustCompile(`(?m)^#{2,4} Breaking changes\s*$`)
 	securityHeading  = regexp.MustCompile(`(?m)^#{2,4} Security fixes\s*$`)
 	stableTag        = regexp.MustCompile(`^v(\d+\.\d+\.\d+)$`)
-	maxReleaseList   = int64(4 << 20)
+	maxReleasePage   = int64(16 << 20)
 	userAgentProduct = "oh-my-webbridge"
 )
 
-// Fetch reads the release list at url.
+// Fetch reads the stable releases at url, newest first, down to the first
+// page that holds current or an older release.
 func Fetch(ctx context.Context, client *http.Client, url, current string) ([]Release, error) {
+	base, err := neturl.Parse(url)
+	if err != nil {
+		return nil, fmt.Errorf("release list: %w", err)
+	}
+	var releases []Release
+	for page := 1; page <= maxPages; page++ {
+		query := base.Query()
+		query.Set("per_page", strconv.Itoa(pageSize))
+		query.Set("page", strconv.Itoa(page))
+		base.RawQuery = query.Encode()
+		listed, reached, size, err := fetchPage(ctx, client, base.String(), current)
+		if err != nil {
+			return nil, err
+		}
+		releases = append(releases, listed...)
+		if reached || size < pageSize {
+			return releases, nil
+		}
+	}
+	return nil, fmt.Errorf("release list: more than %d releases after %s; update manually", maxPages*pageSize, current)
+}
+
+// fetchPage reads one page of the release list. reached tells whether it
+// holds current or an older release, and size counts every entry, drafts and
+// prereleases included.
+func fetchPage(ctx context.Context, client *http.Client, url, current string) (releases []Release, reached bool, size int, err error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, 0, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", userAgentProduct+"/"+current)
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, false, 0, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("release list: HTTP %d", res.StatusCode)
+		return nil, false, 0, fmt.Errorf("release list: HTTP %d", res.StatusCode)
 	}
 	var list []struct {
 		Tag        string `json:"tag_name"`
@@ -83,15 +120,15 @@ func Fetch(ctx context.Context, client *http.Client, url, current string) ([]Rel
 			Digest string `json:"digest"`
 		} `json:"assets"`
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, maxReleaseList)).Decode(&list); err != nil {
-		return nil, fmt.Errorf("release list: %w", err)
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxReleasePage)).Decode(&list); err != nil {
+		return nil, false, 0, fmt.Errorf("release list: %w", err)
 	}
-	var releases []Release
 	for _, r := range list {
 		match := stableTag.FindStringSubmatch(r.Tag)
 		if r.Draft || r.Prerelease || match == nil {
 			continue
 		}
+		reached = reached || Compare(match[1], current) <= 0
 		release := Release{Version: match[1], Notes: r.Page, Assets: map[string]Asset{}}
 		release.Breaking, release.Security = flags(r.Body)
 		for _, a := range r.Assets {
@@ -99,7 +136,7 @@ func Fetch(ctx context.Context, client *http.Client, url, current string) ([]Rel
 		}
 		releases = append(releases, release)
 	}
-	return releases, nil
+	return releases, reached, len(list), nil
 }
 
 // flags reads whether release notes contain breaking changes or security fixes.

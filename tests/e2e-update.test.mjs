@@ -78,7 +78,8 @@ test(
     let listed = [{ version: patch, notes: "### Improvements and fixes\n" }];
     const server = createServer(async (req, res) => {
       const base = `http://127.0.0.1:${server.address().port}`;
-      if (req.url === "/releases") {
+      // The daemon reads the list in pages; every release fits on the first.
+      if (new URL(req.url, base).pathname === "/releases") {
         res.setHeader("Content-Type", "application/json");
         res.end(
           JSON.stringify(
