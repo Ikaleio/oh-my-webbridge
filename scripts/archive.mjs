@@ -22,6 +22,20 @@ export async function packTarZst(archive, directory, entries) {
   }
 }
 
+// gzip archives need only tar to extract, which the install script relies on
+// on systems without zstd, such as a fresh macOS.
+export async function packTarGz(archive, directory, entries) {
+  const destination = resolve(archive);
+  const work = await mkdtemp(join(dirname(destination), ".omw-archive-"));
+  try {
+    const compressed = join(work, "archive.tar.gz");
+    await exec("tar", ["-czf", compressed, "-C", resolve(directory), "--", ...entries]);
+    await rename(compressed, destination);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
 export async function withTarZst(archive, inspect) {
   const work = await mkdtemp(join(tmpdir(), "omw-archive-"));
   try {

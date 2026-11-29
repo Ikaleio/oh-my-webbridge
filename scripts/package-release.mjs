@@ -4,7 +4,7 @@ import { mkdir, cp, rm, readFile, writeFile, readdir, stat } from "node:fs/promi
 import { resolve, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { zipSync } from "fflate";
-import { packTarZst } from "./archive.mjs";
+import { packTarGz, packTarZst } from "./archive.mjs";
 const exec = promisify(execFile);
 const version = JSON.parse(await readFile("package.json", "utf8")).version;
 if (!/^\d+\.\d+\.\d+$/u.test(version)) throw Error("expected stable semver");
@@ -40,8 +40,9 @@ async function zipDirectory(source, target, entries = ["."]) {
   await writeFile(target, zipSync(sorted));
 }
 const nativeEntries = ["bin", "licenses", "README.md", "LICENSE", "NOTICE", "THIRD_PARTY.md"];
-// macOS and Linux archives hold bin/omw; Windows archives are zip files, which
-// Windows extracts without extra tools, and hold bin/omw.exe.
+// macOS and Linux archives hold bin/omw, as .tar.zst and as .tar.gz for the
+// install script; Windows archives are zip files, which Windows extracts
+// without extra tools, and hold bin/omw.exe.
 for (const GOOS of ["darwin", "linux", "windows"])
   for (const GOARCH of ["arm64", "amd64"]) {
     await rm(join(staging, "bin"), { recursive: true, force: true });
@@ -63,7 +64,10 @@ for (const GOOS of ["darwin", "linux", "windows"])
     const name = `omw-${version}-${GOOS}-${GOARCH}`;
     if (GOOS === "windows")
       await zipDirectory(staging, join(directory, `${name}.zip`), nativeEntries);
-    else await packTarZst(join(directory, `${name}.tar.zst`), staging, nativeEntries);
+    else {
+      await packTarZst(join(directory, `${name}.tar.zst`), staging, nativeEntries);
+      await packTarGz(join(directory, `${name}.tar.gz`), staging, nativeEntries);
+    }
   }
 await rm(join(staging, "bin"), { recursive: true, force: true });
 // The store packages keep manifest.json at the archive root, the layout the
