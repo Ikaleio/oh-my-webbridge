@@ -711,12 +711,12 @@ func TestArtifactDestinationFailures(t *testing.T) {
 // A file system without hard links, or a path that appeared after the check,
 // fails the link of a chosen path with invalid_args.
 func TestArtifactLinkFailures(t *testing.T) {
-	target := "/Volumes/stick/out.pdf"
+	target := filepath.Join(t.TempDir(), "stick", "out.pdf")
 	link := func(errno syscall.Errno) error {
-		return linkFault(target, &os.LinkError{Op: "link", Old: "/Volumes/stick/.omw-1", New: target, Err: errno})
+		return linkFault(target, &os.LinkError{Op: "link", Old: filepath.Join(filepath.Dir(target), ".omw-1"), New: target, Err: errno})
 	}
-	for _, errno := range []syscall.Errno{syscall.EPERM, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.EXDEV} {
-		if err := link(errno); codeOf(err) != "invalid_args" || !strings.Contains(err.Error(), "the file system of /Volumes/stick has no hard links") {
+	for _, errno := range noHardLinks {
+		if err := link(errno); codeOf(err) != "invalid_args" || !strings.Contains(err.Error(), "the file system of "+filepath.Dir(target)+" has no hard links") {
 			t.Errorf("%v: %v", errno, err)
 		}
 	}

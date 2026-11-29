@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -513,12 +514,12 @@ func (a *artifactWriter) write(data io.Reader) error {
 
 // linkFault describes a failed link of a finished artifact to the path that
 // the caller chose: the path appeared after it was checked, or its file system
-// has no hard links (EPERM on Linux, ENOTSUP or EOPNOTSUPP on macOS).
+// has no hard links (one of noHardLinks).
 func linkFault(target string, err error) error {
 	switch {
 	case errors.Is(err, os.ErrExist):
 		return &Fault{"invalid_args", "artifact path already exists; choose a new path"}
-	case errors.Is(err, syscall.EPERM), errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.EOPNOTSUPP), errors.Is(err, syscall.EXDEV):
+	case slices.ContainsFunc(noHardLinks, func(errno syscall.Errno) bool { return errors.Is(err, errno) }):
 		return &Fault{"invalid_args", fmt.Sprintf("the file system of %s has no hard links, which the daemon needs to save without overwriting; choose a path on another file system (%v)", filepath.Dir(target), err)}
 	}
 	return fmt.Errorf("save artifact: %w", err)
