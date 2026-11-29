@@ -888,6 +888,7 @@ async function auditFixture(t, prefix) {
     "firefox",
     "presets",
     "sessions",
+    "windows",
     "reference/actions",
     "reference/cdp",
     "reference/cli",

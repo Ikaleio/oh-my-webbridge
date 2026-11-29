@@ -1,0 +1,147 @@
+---
+title: Windows
+icon: Monitor
+description: 在 Windows 上安装并运行 oh-my-webbridge，并选择能完整传递 JSON 与路径给 omw 的 shell。
+---
+
+{/* Generated from windows.zh-tw.mdx by scripts/i18n.mjs. Edit the zh-TW page instead. */}
+
+oh-my-webbridge 在 Windows 上使用与 macOS、Linux 相同的 daemon、扩展程序与命令。daemon `omw.exe` 与浏览器都在 Windows 上运行。Agent 可以从 WSL2、Git Bash 或 Python 3 调用 `omw`。Agent 不得在 PowerShell 中以 JSON 参数运行 `omw`，请见[为 Agent 选择 shell](#choose-a-shell-for-agents)。
+
+## 系统需求 [#requirements]
+
+- Windows 10 22H2 以上版本，或 Windows 11，x64 或 Arm64。
+- Chrome 156 或更新版本，或 Firefox 153 或更新版本，且与 daemon 在同一台电脑上。
+- `install.ps1` 需要 Windows PowerShell 5.1 或 PowerShell 7。`install.sh` 在 Git Bash 或 WSL 中运行。
+
+每个发布版本提供 `omw-<version>-windows-amd64.zip` 与 `omw-<version>-windows-arm64.zip`，两者都内含 `bin/omw.exe`。
+
+## 安装 [#install]
+
+请依照“开始使用”中的[安装脚本](./getting-started.mdx#install-the-daemon)操作。在 Windows 上，脚本会：
+
+- 把 `omw.exe` 安装到 `%LOCALAPPDATA%\Programs\oh-my-webbridge`，或 `-InstallDir`、`--dir` 指定的目录。
+- 把该目录加入 Windows 用户的 `Path`，新打开的终端会套用。
+- 从 WSL 运行时，把 `~/.local/bin/omw` 链接到 Windows 版的 `omw.exe`。
+
+配置目录是 `%AppData%\oh-my-webbridge`，内含 `config.json`（存放 token）、`daemon.log` 与 `artifacts\`。请勿把 token 放进日志文件或对话。
+
+## 启动 daemon [#start-the-daemon]
+
+```powershell
+omw start
+```
+
+`omw start` 以不含控制台窗口的方式运行 daemon。daemon 会脱离启动它的终端或 SSH 会话的 job object，所以关闭该终端不会停止 daemon。
+
+若要在登录时启动 daemon，请运行：
+
+```powershell
+omw service install
+```
+
+这个命令会在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下写入名为 `oh-my-webbridge` 的值，并立即启动 daemon。该值以本机的路径运行 `"C:\Windows\System32\conhost.exe" --headless "...\omw.exe" serve --home "..."`，所以登录时不会打开窗口，也不需要系统管理员权限。`omw service uninstall` 会移除该值并停止 daemon。详见 [CLI 参考](./reference/cli.mdx#service-install-and-uninstall)。
+
+## 为 Agent 选择 shell [#choose-a-shell-for-agents]
+
+`omw call SESSION ACTION [JSON|-]` 以 JSON 对象作为参数。参数为 `-` 时，则从 stdin 读取该对象。引号的处理方式决定对象能否完整送达。请依下列顺序，使用 Agent 能运行的第一个 shell：
+
+1. [WSL2](#wsl2)（建议）。可使用 bash 的引号规则，daemon 仍在 Windows 上运行。
+2. [Git Bash](#git-bash)。使用 bash 的引号规则，但要留意路径被改写。
+3. [Python 3](#python-3)。完全不经过 shell 引号。
+
+<Callout type="error" title="不要在 PowerShell 中以 JSON 参数运行 omw">
+
+Windows PowerShell 5.1 把参数传给原生程序时，不会跳脱参数内的双引号。这一行
+
+```powershell
+omw call research navigate '{"url":"https://example.com"}'
+```
+
+送到 `omw` 时变成 `{url:https://example.com}`，并以 `omw: args must be a JSON object` 失败。PowerShell 7.3 以后改变了原生参数的传递方式（`$PSNativeCommandArgumentPassing`），所以同一行在不同版本上的行为不同。在双引号字符串中，`$` 会展开变量，反引号是转义字符，与 bash 不同。
+
+如果 Agent 的 shell 工具只能运行 PowerShell，请让它以脚本文件运行 `wsl -e bash -lc "..."` 或 Git for Windows 的 `bash`，或运行 `python file.py`。用户本人可以用 PowerShell 运行 `install.ps1`，以及不含 JSON 的命令：`omw start`、`omw status`、`omw pair` 与 `omw doctor`。
+
+</Callout>
+
+## WSL2 [#wsl2]
+
+在 Windows 上、浏览器旁边运行 daemon。在 WSL 中运行 `omw`（`install.sh` 创建的链接），或通过 WSL 互通性运行 `omw.exe`。
+
+请勿为此在 WSL 中安装 Linux 版的 `omw`。在 WSL2 默认的 NAT 网络下，WSL 内的 `127.0.0.1` 不是 Windows 的 `127.0.0.1`，所以 Linux 版的 `omw` 连不到 Windows 上的 daemon。Windows 上的浏览器也读不到 Linux 路径。
+
+以加引号的 heredoc 从 stdin 传入 JSON，让 bash 与互通性都不会更动引号：
+
+```sh
+omw call research navigate - <<'JSON'
+{"url":"https://example.com"}
+JSON
+```
+
+daemon 与浏览器读写的是 Windows 路径：
+
+- 转换你传入的每个路径：`screenshot` 与 `save_as_pdf` 的 `path`、`upload` 的 `files`，以及 `install-skill` 的目录。`wslpath -w` 会输出 Windows 格式。在 JSON 字符串中，请把该格式的反斜线写成两个，或改用 `wslpath -m`，它会输出 `C:/Users/me/page.png`。
+- 在 WSL 中读取之前，用 `wslpath -u` 转换每个传回的路径。`screenshot` 回复中的 `path` 是 Windows 路径，例如位于配置目录的 `artifacts\` 之下：
+
+```sh
+wslpath -u 'C:\Users\me\AppData\Roaming\oh-my-webbridge\artifacts\x.png'
+# /mnt/c/Users/me/AppData/Roaming/oh-my-webbridge/artifacts/x.png
+```
+
+```sh
+omw install-skill "$(wslpath -w ~/.agents/skills)"
+```
+
+## Git Bash [#git-bash]
+
+Git Bash（Git for Windows）会在用户的 `Path` 中找到 `omw.exe`。与 WSL 相同，从 stdin 传入 JSON：
+
+```sh
+omw call research navigate - <<'JSON'
+{"url":"https://example.com"}
+JSON
+```
+
+- MSYS 会改写看起来像 POSIX 路径的命令行参数。以 `/` 开头的参数会变成 `C:/Program Files/Git/...`。stdin 上的 JSON 不会被改写。若某个命令的参数必须以 `/` 开头，请设置 `MSYS_NO_PATHCONV=1`。
+- 以 `cygpath -w` 转换路径。
+- 在 JSON 字符串中，Windows 路径请写成正斜线（`C:/Users/me/page.png`）或两个反斜线。
+
+## Python 3 [#python-3]
+
+以参数清单调用 `omw`，并从 stdin 传入 JSON。把代码放进 `.py` 文件，再运行 `python file.py`。不要在 PowerShell 中使用 `python -c "..."`，那会把 PowerShell 的引号问题带回来。
+
+```python
+import json, subprocess
+
+def omw(session, action, **args):
+    done = subprocess.run(
+        ["omw", "call", session, action, "-"],
+        input=json.dumps(args),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    reply = json.loads(done.stdout) if done.stdout else {}
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr.strip() or reply)
+    return reply["result"]
+
+print(omw("research", "navigate", url="https://example.com"))
+```
+
+`json.dumps` 会跳脱反斜线，所以 Windows 路径可以直接传入。
+
+## 疑难排解 [#troubleshooting]
+
+- `omw doctor` 会输出配置路径、状态 JSON，以及每个浏览器各一行的连接状态。请先运行它。
+- `%AppData%\oh-my-webbridge\daemon.log` 记录 daemon 的输出。
+- 当另一个 daemon，或使用其他 `OMW_HOME` 的 daemon 占用 `127.0.0.1:17373` 时，`omw start` 会回报 `port occupied or credential mismatch`。请在启动它时所用的同一个 `OMW_HOME` 下运行 `omw stop` 来停止它。
+- 对运行中的 daemon 再次运行安装脚本是安全的：脚本会停止 daemon、取代可执行文件，再重新启动。
+
+## 卸载 [#uninstall]
+
+1. 若安装过登录项目，请运行 `omw service uninstall`。
+2. 运行 `omw stop`。
+3. 删除 `%LOCALAPPDATA%\Programs\oh-my-webbridge` 与 `%AppData%\oh-my-webbridge`。
+4. 在**环境变量**中，从用户的 `Path` 移除 `%LOCALAPPDATA%\Programs\oh-my-webbridge`。
+5. 从 Chrome 或 Firefox 移除扩展程序。

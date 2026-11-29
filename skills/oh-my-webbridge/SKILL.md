@@ -57,6 +57,17 @@ After a submission, a missing acknowledgement or a site's retry button leaves th
 - **Missing page content.** On an owned tab, inspect `preset {"cmd":"status"}` for counts and fallback reasons. To test the filter, set `preset {"preset":"none"}`, navigate again and check the same content. Presets apply across the session's owned tabs. Borrowed tabs are excluded. See [presets](references/presets.mdx) for archive settings and resource switches.
 - **Scripted workflows.** Use `connect(session, { browser })` from the kit's `sdk.mjs` (checkout: `dist/sdk.mjs`). See the [SDK](references/reference/sdk.mdx) for calls, deadlines and cancellation. For Playwright's browser-level connection, use the explicitly configured [native CDP proxy](references/reference/cdp.mdx#native-mode). The extension's CDP interface addresses Chrome page targets.
 
+## Windows
+
+The daemon and the browser run on Windows. Pick the shell first, because quoting and paths differ.
+
+- Run `omw` from WSL2 or Git Bash. In WSL it is a link to the Windows `omw.exe`; do not install a Linux build there.
+- Send the JSON object on stdin with a quoted heredoc: `omw call research navigate - <<'JSON'`, the object, then `JSON`.
+- The daemon and browser use Windows paths. In WSL, convert paths you pass (`path`, `files`, the `install-skill` directory) with `wslpath -w`, or `wslpath -m` for JSON, and paths you receive with `wslpath -u`. In Git Bash, use `cygpath -w`. In JSON, write `C:/Users/me/page.png` or double the backslashes.
+- Git Bash rewrites arguments that start with `/`. Set `MSYS_NO_PATHCONV=1` for such a command. Stdin is not rewritten.
+- With only PowerShell, write a `.py` file that runs `subprocess.run(["omw", "call", session, action, "-"], input=json.dumps(args), capture_output=True, text=True, encoding="utf-8")`, then run `python file.py`. Or run `bash` or `wsl -e bash -lc` on a script file.
+- Never pass JSON as an argument from PowerShell. Windows PowerShell 5.1 drops the inner double quotes and `omw` fails with `args must be a JSON object`. See [Windows](references/windows.mdx).
+
 ## Hand back the pages
 
 Keep task tabs open for review unless cleanup was requested. To hand off selected pages, use `release_tabs` with actual IDs in `keep` and `close`. Borrowed pages can be kept and released. Only owned pages can be closed. Check `failed` and reconcile those IDs. Unlisted pages stay in the session. Use `close_session` when the remaining owned tabs may all close. It releases borrowed tabs and leaves the shared daemon running.

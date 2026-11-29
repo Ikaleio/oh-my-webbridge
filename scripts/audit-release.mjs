@@ -185,6 +185,7 @@ for (const page of [
   "firefox",
   "presets",
   "sessions",
+  "windows",
   "reference/actions",
   "reference/cdp",
   "reference/cli",
