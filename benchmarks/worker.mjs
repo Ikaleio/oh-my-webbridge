@@ -251,7 +251,12 @@ try {
       (token) => chrome.storage.local.set({ token, paused: false }),
       config.token,
     );
-    await until(async () => (await status())?.extension_connected, "paired extension");
+    // The token connects unencrypted once; measure after the extension has
+    // enrolled a channel key and reconnected encrypted.
+    await until(
+      async () => (await status())?.browsers?.some((b) => b.connected && b.channel === "omw.v2"),
+      "encrypted extension connection",
+    );
     const call = async (action, args = {}) => {
       const res = await fetch("http://127.0.0.1:17373/command", {
         method: "POST",
