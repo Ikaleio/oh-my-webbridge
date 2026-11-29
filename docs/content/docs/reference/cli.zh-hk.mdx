@@ -162,7 +162,7 @@ omw service uninstall
 | Linux   | `~/.config/systemd/user/oh-my-webbridge.service`                               | `systemctl --user daemon-reload`，然後 `systemctl --user enable --now oh-my-webbridge.service` |
 | Windows | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `oh-my-webbridge` 值 | 下次登入時生效；指令也會執行 `omw start`                                                       |
 
-macOS 與 Linux 的服務讓 daemon 持續執行：macOS 使用 `KeepAlive`，Linux 使用 `Restart=on-failure`，延遲 3 秒。macOS 會捨棄輸出；systemd 單元保留預設的 journal。Windows 項目執行 `%SystemRoot%\System32\conhost.exe --headless "PATH\omw.exe" serve --home "DIR"`，所以登入時不會開啓主控台視窗，也不需要系統管理員權限。
+macOS 與 Linux 的服務讓 daemon 持續執行：macOS 使用 `KeepAlive`，Linux 使用 `Restart=on-failure`，延遲 3 秒。macOS 會捨棄輸出；systemd 單元保留預設的 journal。Windows 項目執行 `"C:\Windows\System32\conhost.exe" --headless "PATH\omw.exe" serve --home "DIR"`（使用本機的 Windows 目錄），所以登入時不會開啓主控台視窗，也不需要系統管理員權限。指令以 `REG_SZ` 儲存，路徑都已解析。
 
 `service uninstall` 移除該項目。在 macOS 與 Linux 上由服務管理員停止 daemon；在 Windows 上，指令會要求執行中的 daemon 結束，並印出 `stopped`。沒有安裝項目時，指令以狀態 1 結束。
 
