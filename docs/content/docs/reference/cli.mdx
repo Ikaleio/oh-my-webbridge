@@ -155,7 +155,7 @@ omw service uninstall
 | Linux    | `~/.config/systemd/user/oh-my-webbridge.service`                                   | `systemctl --user daemon-reload`, then `systemctl --user enable --now oh-my-webbridge.service` |
 | Windows  | `oh-my-webbridge` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | Applies at the next login; the command also runs `omw start`                                   |
 
-The macOS and Linux services keep the daemon running: `KeepAlive` on macOS, `Restart=on-failure` with a 3 second delay on Linux. Output is discarded on macOS; the systemd unit keeps the default journal. The Windows entry runs `%SystemRoot%\System32\conhost.exe --headless "PATH\omw.exe" serve --home "DIR"`, so no console window opens at login, and it needs no administrator rights.
+The macOS and Linux services keep the daemon running: `KeepAlive` on macOS, `Restart=on-failure` with a 3 second delay on Linux. Output is discarded on macOS; the systemd unit keeps the default journal. The Windows entry runs `"C:\Windows\System32\conhost.exe" --headless "PATH\omw.exe" serve --home "DIR"`, with the Windows directory of the machine, so no console window opens at login, and it needs no administrator rights. The command is stored as `REG_SZ` with resolved paths.
 
 `service uninstall` removes the entry. On macOS and Linux the service manager stops the daemon; on Windows the command asks a running daemon to exit and prints `stopped`. It exits with status 1 when no entry is installed.
 
