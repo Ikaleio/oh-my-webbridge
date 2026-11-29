@@ -1,0 +1,3 @@
+# Check out text files with LF on every platform. Build steps hash license
+# texts and filter sources, and install.sh must run in bash on Windows.
+* text=auto eol=lf
