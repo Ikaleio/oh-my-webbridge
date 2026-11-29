@@ -14,12 +14,17 @@ await mkdir(directory, { recursive: true });
 const staging = resolve("dist/release-staging");
 await rm(staging, { recursive: true, force: true });
 await mkdir(staging, { recursive: true });
-const module = JSON.parse(
-  (await exec("go", ["mod", "download", "-json", "github.com/coder/websocket"])).stdout,
-);
 const goRoot = (await exec("go", ["env", "GOROOT"])).stdout.trim();
 await mkdir(join(staging, "licenses"), { recursive: true });
-await cp(join(module.Dir, "LICENSE.txt"), join(staging, "licenses", "coder-websocket.txt"));
+// The Go modules compiled into omw, with the license file each one ships.
+for (const [path, license, name] of [
+  ["github.com/coder/websocket", "LICENSE.txt", "coder-websocket.txt"],
+  ["github.com/gofrs/flock", "LICENSE", "gofrs-flock.txt"],
+  ["golang.org/x/sys", "LICENSE", "golang-x-sys.txt"],
+]) {
+  const module = JSON.parse((await exec("go", ["mod", "download", "-json", path])).stdout);
+  await cp(join(module.Dir, license), join(staging, "licenses", name));
+}
 await cp(join(goRoot, "LICENSE"), join(staging, "licenses", "go.txt"));
 for (const file of ["README.md", "LICENSE", "NOTICE", "THIRD_PARTY.md"])
   await cp(file, join(staging, file));

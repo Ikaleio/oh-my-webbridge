@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/gofrs/flock"
 	docs "github.com/oh-my-webbridge/oh-my-webbridge/docs/content/docs"
 )
 
@@ -31,13 +32,13 @@ func Install(parent string, refresh bool) error {
 	if !refresh {
 		return os.Rename(stage, target)
 	}
-	// Serialize refreshes across CLI processes without adding a file to the
-	// installed Skill.
-	unlock, err := lockParent(parent)
-	if err != nil {
+	// Serialize refreshes across CLI processes. The lock file sits beside the
+	// Skill, so the installed Skill holds only the files this build ships.
+	lock := flock.New(filepath.Join(parent, ".oh-my-webbridge.lock"))
+	if err := lock.Lock(); err != nil {
 		return err
 	}
-	defer unlock()
+	defer lock.Unlock()
 	if err := os.Rename(stage, target); err == nil {
 		return nil
 	}

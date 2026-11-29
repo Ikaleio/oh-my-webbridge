@@ -7,6 +7,13 @@ import { unzipSync } from "fflate";
 import { withTarZst } from "./archive.mjs";
 const exec = promisify(execFile);
 const root = resolve(process.argv[2] ?? "dist/release");
+// The license texts of Go and of each module compiled into omw.
+const nativeLicenses = [
+  "licenses/coder-websocket.txt",
+  "licenses/gofrs-flock.txt",
+  "licenses/golang-x-sys.txt",
+  "licenses/go.txt",
+];
 // Archives are packed from "."; directory entries end with "/".
 const archiveFiles = async (name) =>
   (await withTarZst(join(root, name), (archive) => exec("tar", ["-tf", archive]))).stdout
@@ -37,7 +44,7 @@ for (const os of ["darwin", "linux"])
       const { stdout } = await exec("tar", ["-tf", archive]);
       if (stdout.split("\n").some((p) => p.startsWith("/") || p.split("/").includes("..")))
         throw Error("unsafe archive path");
-      if (!stdout.includes("licenses/coder-websocket.txt") || !stdout.includes("licenses/go.txt"))
+      if (!nativeLicenses.every((license) => stdout.includes(license)))
         throw Error("missing native license");
       const { stdout: binary } = await exec("tar", ["-xOf", archive, "bin/omw"], {
         encoding: "buffer",
@@ -87,7 +94,7 @@ for (const [arch, machine] of [
   const names = Object.keys(entries);
   if (names.some((p) => p.startsWith("/") || p.includes("\\") || p.split("/").includes("..")))
     throw Error("unsafe archive path");
-  if (!names.includes("licenses/coder-websocket.txt") || !names.includes("licenses/go.txt"))
+  if (!nativeLicenses.every((license) => names.includes(license)))
     throw Error("missing native license");
   const binary = Buffer.from(entries["bin/omw.exe"] ?? []);
   const header = binary.length > 0x40 ? binary.readUInt32LE(0x3c) : 0;

@@ -1,6 +1,12 @@
 # Third-party sources and dependencies
 
-Runtime dependency: `github.com/coder/websocket` v1.8.15, ISC, [LICENSE.txt](https://github.com/coder/websocket/blob/master/LICENSE.txt). The Go standard library and runtime retain their upstream licenses.
+Runtime dependencies of the daemon:
+
+- `github.com/coder/websocket` v1.8.15, ISC, [LICENSE.txt](https://github.com/coder/websocket/blob/master/LICENSE.txt).
+- `github.com/gofrs/flock` v0.13.2, BSD-3-Clause, [LICENSE](https://github.com/gofrs/flock/blob/main/LICENSE).
+- `golang.org/x/sys` v0.49.0, BSD-3-Clause, [LICENSE](https://github.com/golang/sys/blob/master/LICENSE).
+
+The Go standard library and runtime retain their upstream licenses.
 
 The Chrome and Firefox extensions each bundle project code, unmodified `@ghostery/adblocker` with its dependency code, and the pinned official filter source data, together with their licenses and notices; see [Filtering data and engine](#filtering-data-and-engine).
 
@@ -8,7 +14,7 @@ The extension pages bundle React and React DOM (MIT), Base UI and Floating UI (M
 
 Development tools (TypeScript, Oxc, esbuild, Vite, Tailwind CSS, resvg, Playwright, Next.js, Fumadocs, ws and type definitions) are locked in `pnpm-lock.yaml`; their licenses remain with their packages and they do not ship with the daemon or the extensions. `opencc-js` (MIT and Apache-2.0) converts the Traditional Chinese text to the other Chinese variants at development time. The documentation site uses the Noto Sans SC and Noto Sans TC fonts (OFL-1.1) only to render its link preview images. The demo site in `scripts/media/fixtures` uses icons from `lucide-static` (ISC). Chrome for Testing is downloaded from Google's official distribution solely for integration tests and is not redistributed in this repository.
 
-Benchmark-only packages are separately pinned in `benchmarks/tools/package-lock.json` and excluded from release runtime bundles. The agent-browser release binary is downloaded with a verified digest only for CI measurements. Native archives include the Go and coder/websocket license texts.
+Benchmark-only packages are separately pinned in `benchmarks/tools/package-lock.json` and excluded from release runtime bundles. The agent-browser release binary is downloaded with a verified digest only for CI measurements. Native archives include the license texts of Go and of these three modules.
 
 ## Filtering data and engine
 

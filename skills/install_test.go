@@ -9,9 +9,39 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/gofrs/flock"
 	docs "github.com/oh-my-webbridge/oh-my-webbridge/docs/content/docs"
 )
+
+// A refresh waits while another process holds the lock beside the Skill.
+func TestRefreshWaitsForTheLock(t *testing.T) {
+	parent := t.TempDir()
+	if err := Install(parent, false); err != nil {
+		t.Fatal(err)
+	}
+	held := flock.New(filepath.Join(parent, ".oh-my-webbridge.lock"))
+	if err := held.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- Install(parent, true) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the refresh ran while the lock was held: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := held.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "oh-my-webbridge", ".oh-my-webbridge.lock")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the lock file is inside the Skill: %v", err)
+	}
+}
 
 func TestInstallAndRefresh(t *testing.T) {
 	parent := t.TempDir()
