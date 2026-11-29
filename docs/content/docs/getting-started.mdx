@@ -14,21 +14,58 @@ To upgrade, install the matching native binary and browser store update. Restart
 
 - Chrome 156 or later, or Firefox 153 or later.
 - macOS or Linux, on the same computer as the browser.
-- `zstd` to unpack a release archive.
+- The install script needs `curl` and `tar`, or Windows PowerShell 5.1 or later. A `.tar.zst` release archive needs `zstd`.
 - Go 1.27.3, Node 24 and pnpm 11 to build from source.
 
 ## Install the daemon
 
-<Tabs items={["Release archive", "Build from source"]}>
-<Tab value="Release archive">
+<Tabs items={["Install script", "Release archive", "Build from source"]}>
+<Tab value="Install script">
 
-Download `omw-<version>-<os>-<arch>.tar.zst` for your platform from the [releases page](https://github.com/oh-my-webbridge/oh-my-webbridge/releases) and check it against the `SHA256SUMS` file from the same release. Unpack it:
+On macOS, Linux, WSL and Git Bash:
 
 ```sh
-zstd -dc omw-<version>-darwin-arm64.tar.zst | tar -xf - -C "$HOME/.local"
+curl -fsSL https://oh-my-webbridge.github.io/install.sh | bash
 ```
 
-The archive holds `bin/omw`, `README.md` and the license files. Keep the binary on your `PATH`; the login service records that path.
+In Windows PowerShell:
+
+```powershell
+irm https://oh-my-webbridge.github.io/install.ps1 | iex
+```
+
+The script downloads the latest release for your system and checks it against `SHA256SUMS`. It installs `omw` to `~/.local/bin`, or `omw.exe` to `%LOCALAPPDATA%\Programs\oh-my-webbridge` and adds that directory to the user `Path`. Then it starts the daemon and installs the agent skill into `skills` below `~/.agents`, `~/.claude` and `~/.codex`, for each of those directories that exists, or into `~/.agents/skills` when none does. Running it again upgrades in place: a running daemon stops, the binary is replaced and the daemon starts again.
+
+| `install.sh`      | `install.ps1`     | Effect                                                |
+| ----------------- | ----------------- | ----------------------------------------------------- |
+| `--service`       | `-Service`        | Start the daemon at login with `omw service install`. |
+| `--version X.Y.Z` | `-Version X.Y.Z`  | Install that release instead of the latest one.       |
+| `--dir DIR`       | `-InstallDir DIR` | Install into `DIR`.                                   |
+| `--no-start`      | `-NoStart`        | Leave the daemon stopped.                             |
+| `--no-skill`      | `-NoSkill`        | Skip the agent skill.                                 |
+
+Pass options to `install.sh` after `bash -s --`, and to `install.ps1` through a script block:
+
+```sh
+curl -fsSL https://oh-my-webbridge.github.io/install.sh | bash -s -- --service
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://oh-my-webbridge.github.io/install.ps1))) -Service
+```
+
+`OMW_VERSION` and `OMW_INSTALL_DIR` set the version and directory for both scripts. From Git Bash and WSL, `install.sh` installs the Windows `omw.exe`, because the browser runs on Windows; WSL also links `~/.local/bin/omw` to it.
+
+</Tab>
+<Tab value="Release archive">
+
+Download the archive for your platform from the [releases page](https://github.com/oh-my-webbridge/oh-my-webbridge/releases) and check it against the `SHA256SUMS` file from the same release: `omw-<version>-<os>-<arch>.tar.gz` or `.tar.zst` for macOS and Linux, `omw-<version>-windows-<arch>.zip` for Windows. Unpack it:
+
+```sh
+tar -xzf omw-<version>-darwin-arm64.tar.gz -C "$HOME/.local"
+```
+
+The archive holds `bin/omw` (`bin/omw.exe` on Windows), `README.md` and the license files. Keep the binary on your `PATH`; the login service records that path.
 
 </Tab>
 <Tab value="Build from source">
