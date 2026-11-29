@@ -16,7 +16,7 @@ description: omw daemon 與命令列用户端的指令。
 | `omw status`            | 印出 daemon 狀態，以及每個瀏覽器一行的狀態。       |
 | `omw doctor`            | 與 `status` 相同，另外印出組態檔路徑。             |
 | `omw pair`              | 印出瀏覽器擴充功能的配對碼。                       |
-| `omw connection`        | 印出端點、token 與協定版本。                       |
+| `omw connection`        | 印出 token、金鑰指紋與連線的加密狀態。             |
 | `omw call`              | 對工作階段送出一個動作。                           |
 | `omw service install`   | 登入時啓動 daemon，並立即啓動。                    |
 | `omw service uninstall` | 移除登入項目並停止 daemon。                        |
@@ -108,17 +108,41 @@ It works once and expires in 5 minutes.
 omw connection
 ```
 
-印出一個 JSON 物件：
+在 stdout 印出一個 JSON 物件：
 
 ```json
 {
   "endpoint": "ws://127.0.0.1:17373/extension",
   "token": "64 hex characters",
-  "protocol": 1
+  "protocol": 1,
+  "channel": {
+    "suite": "omw.v2: X25519 Noise KK handshake (ee, es, se, ss), HKDF-SHA256 with the token as salt, AES-256-GCM, per-direction sequence numbers",
+    "version": 1,
+    "daemon_key": "3f2a 91c0 5b7e 0d14 8a62 c9e3 17f0 4b5d",
+    "extension_keys": { "chrome": ["a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31"] },
+    "connections": [
+      {
+        "browser": "chrome",
+        "channel": "omw.v2",
+        "encrypted": true,
+        "extension_key": "a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31"
+      }
+    ]
+  }
 }
 ```
 
-token 是以十六進位表示的 32 個隨機位元組，與 `config.json` 保存的值相同。它授權除了 `GET /ping` 與 `POST /pair` 之外的每個請求，包括 WebSocket 升級與 CDP 連線。請把它當作機密：不要貼到 issue、日誌或網頁中。
+並在 stderr 以逐行文字印出相同的金鑰與連線：
+
+```text
+daemon key: 3f2a 91c0 5b7e 0d14 8a62 c9e3 17f0 4b5d
+chrome extension key: a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31
+chrome: encrypted (omw.v2), extension key a41c 0e9b 77d2 5f08 c3a6 19e4 b2d7 6f31
+```
+
+token 是以十六進位表示的 32 個隨機位元組，與 `config.json` 保存的值相同。它授權除了 `GET /ping` 與 `POST /pair` 之外的每個請求，包括 CDP 連線，也是加密擴充功能連線金鑰的 salt。請把它當作機密：不要貼到 issue、日誌或網頁中。
+
+`channel` 描述加密的擴充功能連線。`daemon_key` 是 daemon 金鑰的指紋，`extension_keys` 依瀏覽器列出已配對擴充功能所登記金鑰的指紋。daemon 執行時，`connections` 列出已連線的瀏覽器：`omw.v2` 為加密連線，`omw.v1` 則是沒有金鑰、daemon 以 token 接受的擴充功能。請將這些指紋與擴充功能中**設定**、**連線**下的指紋比對。交握細節請見[加密的擴充功能連線](../architecture.mdx#encrypted-extension-connection)。
 
 ## call [#call]
 
@@ -248,6 +272,7 @@ CLI、daemon、使用者服務與 [SDK](./sdk.mdx) 都讀取同一個目錄。�
 | 檔案            | 內容                                                                                                         |
 | --------------- | ------------------------------------------------------------------------------------------------------------ |
 | `config.json`   | `token`（64 個十六進位字元）、`address`，以及選用的 `cdp` 端點與 `update` 模式。首次使用時以 0600 權限建立。 |
+| `channel.json`  | daemon 的 X25519 金鑰與已配對擴充功能的公開金鑰，權限 0600。                                                 |
 | `update.json`   | 上次更新檢查的結果，每個指令都會讀取它以顯示提醒。                                                           |
 | `bindings.json` | 工作階段與瀏覽器的綁定，權限 0600，在啓動時讀取。                                                            |
 | `daemon.log`    | 由 `omw start` 啓動或更新後重新啓動的 daemon 的輸出，每次執行 `omw start` 都會清空。                         |
