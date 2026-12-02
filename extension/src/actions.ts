@@ -8,7 +8,6 @@ import {
 } from "./presets.js";
 import {
   attach,
-  attached,
   cause,
   clearRefs,
   closedTabId,
@@ -396,8 +395,7 @@ async function run(command: Command, budget: Budget): Promise<object> {
     const s = await getSession(name);
     const watchTab =
       steps.some((step) => step.action === "wait" && step.args?.idle !== undefined) &&
-      s.current !== undefined &&
-      attached(s.current)
+      s.current !== undefined
         ? s.current
         : undefined;
     const batchIdle = watchTab !== undefined ? await watchNetworkIdle(watchTab) : undefined;
@@ -1005,7 +1003,7 @@ async function run(command: Command, budget: Budget): Promise<object> {
             const ids=((this.getAttribute('aria-controls')??'')+' '+(this.getAttribute('aria-owns')??'')).trim().split(/\\s+/).filter(Boolean);
             const root=this.getRootNode() instanceof ShadowRoot?this.getRootNode():document;
             const scoped=ids.flatMap(id=>{const box=root.getElementById?.(id)??document.getElementById(id);return box?Array.from(box.querySelectorAll('[role="option"]')):[];}).filter(shown);
-            return scoped.length?scoped:Array.from(document.querySelectorAll('[role="option"]')).filter(shown);
+            return ids.length?scoped:Array.from(this.querySelectorAll('[role="option"]')).filter(shown);
           };
           let list=options();
           if(!list.length){

@@ -1,4 +1,4 @@
-import { addRef, clearRefs, enablePageEvents, node, send } from "./cdp.js";
+import { addRef, clearFrameRefs, enablePageEvents, node, send } from "./cdp.js";
 import { fail, type Args } from "./protocol.js";
 import { scopes } from "./frames.js";
 import { snowflake } from "./id.js";
@@ -51,7 +51,7 @@ export async function snapshot(
     : result.nodes[0];
   if (selected && !root)
     fail("element_missing", "snapshot root is absent from the accessibility tree");
-  if (!options.selector && !keepRefs) clearRefs(tabId);
+  if (!options.selector && !keepRefs) clearFrameRefs(tabId, scope);
   const generation = snowflake();
   const byId = new Map(result.nodes.map((n) => [n.nodeId, n]));
   const lines: string[] = [];

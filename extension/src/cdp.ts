@@ -152,6 +152,7 @@ export async function sendRoot<T extends object>(
         "the page navigated or the debugger detached during the command; observe before retrying",
       );
     }
+    if (reason === "restricted") fail("restricted_tab", chromeMessage(error as Error));
     throw error;
   }
 }
@@ -251,6 +252,18 @@ const tabRefs = new Map<number, string[]>();
 export function clearRefs(tabId: number): void {
   for (const key of tabRefs.get(tabId) ?? []) refs.delete(key);
   tabRefs.delete(tabId);
+}
+export function clearFrameRefs(tabId: number, scope: Scope | undefined): void {
+  const keys = tabRefs.get(tabId);
+  if (!keys) return;
+  tabRefs.set(
+    tabId,
+    keys.filter((key) => {
+      if (refs.get(key)?.scope?.frameId !== scope?.frameId) return true;
+      refs.delete(key);
+      return false;
+    }),
+  );
 }
 // References expire when their document is replaced. snapshot enables the root
 // session's Page events, so the main frame's Page.frameNavigated reports each
@@ -374,6 +387,7 @@ export async function node(tabId: number, selector: string): Promise<{ backendNo
       !ref ||
       ref.tabId !== tabId ||
       ref.scope?.frameId !== scope?.frameId ||
+      ref.scope?.contextId !== scope?.contextId ||
       ref.scope?.sessionId !== scope?.sessionId
     )
       fail("stale_ref", "element reference expired; take a fresh snapshot");

@@ -140,6 +140,62 @@ export function batchSteps(steps: Args["steps"]): NonNullable<Args["steps"]> {
       fail("invalid_args", `${field}: args must be an object`);
     if (separateBatchActions.includes(step.action))
       fail("invalid_args", `${field}: run ${step.action} as a separate call`);
+    const args = step.args ?? {};
+    try {
+      switch (step.action) {
+        case "wait":
+          if (idleWindow(args.idle) !== undefined) {
+            if (args.state === "hidden")
+              fail("invalid_args", "wait idle does not support state: hidden");
+          } else if (
+            ![args.selector, args.expression, args.load, args.text, args.url].some(
+              (value) => typeof value === "string" && value.length > 0,
+            )
+          ) {
+            fail("invalid_args", "wait requires selector, expression, load, text, url or idle");
+          }
+          break;
+        case "click":
+        case "dblclick":
+        case "mouse_click":
+          if (
+            !(typeof args.selector === "string" && args.selector) &&
+            !(Number.isFinite(args.x) && Number.isFinite(args.y))
+          )
+            fail("invalid_args", "selector or finite x/y coordinates required");
+          break;
+        case "fill":
+          stringArg(args.selector, "selector");
+          if (typeof args.value !== "string") fail("invalid_args", "value must be a string");
+          break;
+        case "check":
+        case "uncheck":
+        case "focus":
+        case "hover":
+          stringArg(args.selector, "selector");
+          break;
+        case "select_option":
+          stringArg(args.selector, "selector");
+          stringArg(args.value, "value");
+          break;
+        case "drag":
+          stringArg(args.from, "from");
+          stringArg(args.to, "to");
+          break;
+        case "find":
+          stringArg(args.query, "query");
+          break;
+        case "send_keys":
+          stringArg(args.keys ?? args.key, "keys");
+          break;
+        case "evaluate":
+          stringArg(args.code, "code");
+          break;
+      }
+    } catch (error) {
+      const problem = fault(error as Error);
+      fail(problem.code, `${field} (${step.action}): ${problem.message}`);
+    }
   }
   return steps;
 }

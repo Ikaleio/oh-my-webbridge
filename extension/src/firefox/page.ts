@@ -1072,9 +1072,9 @@ function selectOption(args: PageArgs): Json {
         return box ? Array.from(box.querySelectorAll('[role="option"]')) : [];
       })
       .filter(unclippedVisible);
-    return scoped.length
+    return ids.length
       ? scoped
-      : Array.from(document.querySelectorAll('[role="option"]')).filter(unclippedVisible);
+      : Array.from(element.querySelectorAll('[role="option"]')).filter(unclippedVisible);
   };
   let list = options();
   if (!list.length) {

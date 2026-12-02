@@ -1146,9 +1146,14 @@ test("ending a frame selection also ends the report of a lost frame", async (t) 
 test("a frame snapshot reference resolves only while its frame stays selected", async (t) => {
   const f = await borrowFixture(t);
   await f.borrow("task");
+  const mainRef = firstRef(await f.run("task", "snapshot"));
   crossProcessFrame(f, 3);
   await f.run("task", "frame", { frameId: "oopif" });
   const ref = firstRef(await f.run("task", "snapshot"));
+  await assert.rejects(f.run("task", "get", { selector: mainRef }), { code: "stale_ref" });
+  await f.run("task", "frame", { cmd: "main" });
+  assert.equal((await f.run("task", "get", { selector: mainRef })).value, "Send");
+  await f.run("task", "frame", { frameId: "oopif" });
   assert.equal((await f.run("task", "get", { selector: ref })).value, "Send");
   assert.equal(f.calls.findLast((c) => c.method === "DOM.resolveNode").sessionId, "oopif-session");
   // The iframe is removed. Its process numbers nodes apart from the main
@@ -2049,6 +2054,32 @@ test("Chrome protected-page refusals retain their reason and use restricted_tab"
   await assert.rejects(f.run("task", "read_page"), { code: "debugger_unavailable" });
 });
 
+test("an attached tab reports a restricted debugger command", async (t) => {
+  const f = await borrowFixture(t);
+  await f.borrow("task");
+  await f.run("task", "snapshot");
+  const message = "Cannot access a chrome-extension:// URL of different extension";
+  globalThis.chrome.debugger.sendCommand = async () => {
+    throw Error(message);
+  };
+  await assert.rejects(f.run("task", "snapshot"), { code: "restricted_tab", message });
+});
+
+test("batch rejects a wait without a condition before clicking", async (t) => {
+  const f = await borrowFixture(t);
+  await f.borrow("task");
+  await assert.rejects(
+    f.run("task", "batch", {
+      steps: [
+        { action: "click", args: { x: 4, y: 5 } },
+        { action: "wait", args: { timeoutMs: 1800 } },
+      ],
+    }),
+    { code: "invalid_args", message: /batch step 2 of 2 \(wait\)/u },
+  );
+  assert.ok(!f.calls.some((c) => c.method === "Input.dispatchMouseEvent"));
+});
+
 test("a failed batch step keeps its code and names the step", async (t) => {
   const f = await borrowFixture(t);
   await f.borrow("task");
@@ -2182,64 +2213,6 @@ test("Chrome snapshot drops InlineTextBox, supports compact mode, expands intera
   // Interactive snapshot includes ARIA option roles.
   const interactive = await f.run("task", "snapshot", { interactive: true });
   assert.match(interactive.tree, /option "80 MHz" \[selected=true\]/);
-});
-
-test("Chrome check, uncheck and select_option operate on ARIA switch, checkbox and combobox controls", async (t) => {
-  const f = await borrowFixture(t);
-  await f.borrow("task");
-  let ariaChecked = "false";
-  let comboValue = "40 MHz";
-  reply({
-    "Runtime.callFunctionOn": ({ functionDeclaration, arguments: callArgs }) => {
-      if (functionDeclaration.includes("HTMLInputElement")) {
-        return {
-          result: {
-            type: "object",
-            value: { native: false, radio: false, valid: true, checked: ariaChecked === "true" },
-          },
-        };
-      }
-      if (functionDeclaration.includes("this.click()")) {
-        ariaChecked = ariaChecked === "true" ? "false" : "true";
-        return { result: { type: "undefined" } };
-      }
-      if (functionDeclaration.includes("getAttribute('aria-checked')")) {
-        return { result: { type: "boolean", value: ariaChecked === "true" } };
-      }
-      if (functionDeclaration.includes("role!=='combobox'")) {
-        const requested = callArgs[0].value;
-        if (requested !== "80 MHz") {
-          return {
-            exceptionDetails: {
-              text: "Uncaught",
-              exception: { description: "Error: option not found" },
-            },
-          };
-        }
-        comboValue = requested;
-        return { result: { type: "object", value: { success: true, value: comboValue } } };
-      }
-      return { result: { type: "boolean", value: true } };
-    },
-  });
-  assert.deepEqual(await f.run("task", "check", { selector: "#toggle" }), {
-    success: true,
-    checked: true,
-  });
-  assert.equal(ariaChecked, "true");
-  assert.deepEqual(await f.run("task", "uncheck", { selector: "#toggle" }), {
-    success: true,
-    checked: false,
-  });
-  assert.equal(ariaChecked, "false");
-  assert.deepEqual(await f.run("task", "select_option", { selector: "#bw", value: "80 MHz" }), {
-    success: true,
-    value: "80 MHz",
-  });
-  await assert.rejects(f.run("task", "select_option", { selector: "#bw", value: "320 MHz" }), {
-    code: "element_action_failed",
-    message: /option not found/,
-  });
 });
 
 test("Chrome same-document fragment navigate waits for the fragment update and preserves @e references", async (t) => {

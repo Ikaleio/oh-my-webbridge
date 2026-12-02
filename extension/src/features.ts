@@ -344,7 +344,6 @@ export async function feature(
     case "frame": {
       if (args.selector === "main" || args.cmd === "main") {
         resetScope(tabId);
-        clearRefs(tabId);
         return { frame: "main" };
       }
       type Frame = { frame: { id: string; name?: string; url: string }; childFrames?: Frame[] };
@@ -391,14 +390,13 @@ export async function feature(
       const sessionId = childSession(tabId, frameId);
       await sendRoot(tabId, "Runtime.enable", {}, sessionId);
       let context = frameContext(tabId, frameId);
-      for (let attempt = 0; !context && attempt < 20; attempt++) {
+      while (!context && Date.now() + 100 < budget.deadline) {
         await tick(budget);
         context = frameContext(tabId, frameId);
       }
       if (!context)
         fail("frame_unavailable", "frame has no default execution context; retry after it loads");
       selectScope(tabId, context);
-      clearRefs(tabId);
       return { ...context };
     }
     case "download": {

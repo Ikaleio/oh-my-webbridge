@@ -34,7 +34,6 @@ import { cookies } from "./cookies.js";
 import { forgetHeaders, setExtraHeaders } from "./headers.js";
 import {
   callPage,
-  clearRefs,
   evaluate,
   evaluateCondition,
   forgetPage,
@@ -177,16 +176,6 @@ async function frameOf(tabId: number, selector: string): Promise<number> {
     if (fault(error as Error).code !== "frame_unavailable" || scopeOf(tabId)) throw error;
     return find();
   }
-}
-// Clears the element references of the selected frame before another frame
-// is selected. A frame that is already gone took its references with it.
-async function leaveFrame(tabId: number): Promise<void> {
-  try {
-    await clearRefs(tabId);
-  } catch (error) {
-    if (fault(error as Error).code !== "frame_unavailable") throw error;
-  }
-  resetScope(tabId);
 }
 // One check of a wait condition, or undefined when the page navigated during
 // the check. callPage and evaluate fail with outcome_unknown only then; wait
@@ -591,7 +580,7 @@ async function act(command: Command, budget: Budget): Promise<object> {
     }
     case "frame": {
       if (args.selector === "main" || args.cmd === "main") {
-        await leaveFrame(tabId);
+        resetScope(tabId);
         return { frame: "main" };
       }
       const frames = (await chrome.webNavigation.getAllFrames({ tabId })) ?? [];
@@ -612,7 +601,7 @@ async function act(command: Command, budget: Budget): Promise<object> {
         frameId = await frameOf(tabId, `iframe[name="${name}"], frame[name="${name}"]`);
       } else if (args.url) frameId = frames.find((f) => f.url === args.url)?.frameId;
       if (frameId === undefined) fail("frame_missing", "select frame by selector/frameId/name/url");
-      await leaveFrame(tabId);
+      resetScope(tabId);
       await selectFrame(tabId, frameId);
       return { frameId: String(frameId) };
     }
