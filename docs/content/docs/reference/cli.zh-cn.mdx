@@ -21,6 +21,7 @@ description: omw daemon 与命令行客户端的命令。
 | `omw service install`   | 登录时启动 daemon，并立即启动。                    |
 | `omw service uninstall` | 移除登录项目并停止 daemon。                        |
 | `omw update`            | 安装最新发布版本并重新启动 daemon。                |
+| `omw filters`           | 查看或热更新缓存的广告过滤规则。                   |
 | `omw install-skill`     | 把内附的 Agent 指南写入指定目录之下。              |
 | `omw skill`             | 输出内附的 Agent 指南。                            |
 | `omw version`           | 输出 daemon 版本。                                 |
@@ -195,6 +196,7 @@ macOS 与 Linux 的服务让 daemon 持续运行：macOS 使用 `KeepAlive`，Li
 ```sh
 omw update
 omw update --check
+omw update --daemon
 ```
 
 daemon 启动 30 秒后会到 GitHub 查找发布版本（过去六小时内已查找过则略过），之后每六小时查找一次。遇到较新的发布版本时，处理方式取决于更新模式：
@@ -227,18 +229,28 @@ daemon 启动 30 秒后会到 GitHub 查找发布版本（过去六小时内已�
     Install it now: omw update
 ```
 
-`omw update` 会安装最新的发布版本（包括含破坏性变更的版本），然后要求运行中的 daemon 重新启动，并最多等待 20 秒让它回报新版本。`omw update --check` 只输出最新的发布版本，不安装任何东西。`OMW_UPDATE_URL` 可把发布版本清单换成格式与 GitHub releases API 相同的镜像。
+`omw update` 会安装最新的发布版本（包括含破坏性变更的版本），然后要求运行中的 daemon 重新启动，并最多等待 20 秒让它回报新版本。`omw update --check` 只输出最新的发布版本，不安装任何东西。`omw update --daemon` 通过 `POST /update` 立即唤醒运行中的 daemon 运行更新检查（在 Unix 上发送 `SIGHUP` 也能立即唤醒检查循环），并在安装完成且没有在途命令后自动重新启动。`OMW_UPDATE_URL` 可把发布版本清单换成格式与 GitHub releases API 相同的镜像。
 
 浏览器扩展程序通过 Chrome Web Store 与 Firefox Add-ons 更新。没有破坏性变更的发布版本保留相同的通信协议，所以更新后的 daemon 可与已安装的扩展程序搭配使用。
+
+## filters [#filters]
+
+```sh
+omw filters status
+omw filters update [--file PATH]
+```
+
+`filters` 用来查看或更新 daemon 缓存的 `filters.bin`，并向已在扩展程序设置中打开“广告拦截规则热更新”（默认关闭）的连接推播热更新通知。未指定 `--file` 时，`omw filters update` 会从 `OMW_FILTERS_URL` 或最新发布版封存盘下载并验证 `filters.bin`；指定 `--file` 时则加载并缓存本机文件。
 
 ## install-skill 与 skill [#install-skill-and-skill]
 
 ```sh
 omw install-skill DIRECTORY
+omw install-skill --refresh [DIRECTORY]
 omw skill
 ```
 
-`install-skill` 会将指南和脱机参考文档安装到 `DIRECTORY/oh-my-webbridge/`。更新可执行文件后，使用 `omw install-skill --refresh DIRECTORY` 更新内附文档，并保留其他文件。同一目录的多个更新会通过锁文件 `DIRECTORY/.oh-my-webbridge.lock` 依序进行。
+`install-skill` 会将指南和脱机参考文档安装到 `DIRECTORY/oh-my-webbridge/`，并将 `DIRECTORY` 记录在配置目录的 `skills.json` 中。使用 `omw install-skill --refresh DIRECTORY` 可更新单一目录；省略 `DIRECTORY` 则刷新所有已记录的目录。新版本 daemon 启动时也会自动刷新 `skills.json` 中的目录。同一目录的多个更新会通过锁文件 `DIRECTORY/.oh-my-webbridge.lock` 依序进行。
 
 `skill` 把同一份指南印到 stdout。
 

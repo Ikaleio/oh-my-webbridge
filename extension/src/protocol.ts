@@ -85,6 +85,8 @@ export type Hello = {
   browser: Browser;
   browserVersion?: string;
   sessions: string[];
+  filtersSha256?: string;
+  adblock?: boolean;
 };
 export type Command = { action: string; session: string; args?: Args; timeoutMs?: number };
 export type Request = { type: "request"; id: string; command: Command; deadline: number };

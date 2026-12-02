@@ -151,6 +151,8 @@
   "groupPages": "网页",
   "activityLabel": "显示 Agent 活动",
   "activityDescription": "在 Agent 控制的网页上显示边缘光晕、焦点框与 Agent 的指针，并更换网站图标。",
+  "adblockLabel": "广告拦截规则热更新",
+  "adblockDescription": "允许 daemon 下载并热更新最新的广告过滤规则。默认关闭。",
   "scriptsLabel": "用户脚本",
   "scriptsDescription": "evaluate 动作需要用户脚本。",
   "allowed": "已允许",

@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
@@ -32,8 +33,17 @@ type Server struct {
 	Started  time.Time
 	Shutdown func()
 	// Restart ends the daemon so that it starts again on the installed binary.
-	Restart   func()
-	admitted  chan struct{}
+	Restart func()
+	// CheckUpdate triggers an immediate daemon release check and schedules
+	// restart when idle if a new release is installed.
+	CheckUpdate func(context.Context) (any, error)
+	// FiltersStatus and UpdateFilters inspect or reload the cached filters.bin.
+	FiltersStatus func() any
+	UpdateFilters func(ctx context.Context, path string, raw []byte) (any, error)
+	// SkillsStatus and RefreshSkills report or refresh tracked skill directories.
+	SkillsStatus  func() any
+	RefreshSkills func() (any, error)
+	admitted      chan struct{}
 	ordinary  map[string]chan struct{}
 	artifacts chan struct{}
 	uploads   uploadBudget
@@ -109,6 +119,55 @@ func (s *Server) Handler() http.Handler {
 		jsonOut(w, 200, map[string]bool{"restarting": true})
 		go s.Restart()
 	})
+	mux.HandleFunc("POST /update", func(w http.ResponseWriter, r *http.Request) {
+		if s.CheckUpdate == nil {
+			jsonOut(w, 501, map[string]any{"error": Fault{"unsupported", "update checks are unavailable"}})
+			return
+		}
+		report, err := s.CheckUpdate(r.Context())
+		if err != nil {
+			replyError(w, "", &Fault{"update_failed", err.Error()})
+			return
+		}
+		jsonOut(w, 200, report)
+	})
+	mux.HandleFunc("GET /filters", func(w http.ResponseWriter, r *http.Request) {
+		if s.FiltersStatus == nil {
+			jsonOut(w, 200, map[string]any{"browsers": s.Hub.Browsers()})
+			return
+		}
+		jsonOut(w, 200, map[string]any{"cached": s.FiltersStatus(), "browsers": s.Hub.Browsers()})
+	})
+	mux.HandleFunc("GET /filters/payload", func(w http.ResponseWriter, r *http.Request) {
+		sha, data := s.Hub.FiltersPayload()
+		if sha == "" || len(data) == 0 {
+			http.Error(w, "no cached filters", 404)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Checksum-Sha256", sha)
+		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("POST /filters", s.handleFiltersUpdate)
+	mux.HandleFunc("GET /skills", func(w http.ResponseWriter, r *http.Request) {
+		if s.SkillsStatus == nil {
+			jsonOut(w, 200, map[string]any{"entries": []any{}})
+			return
+		}
+		jsonOut(w, 200, s.SkillsStatus())
+	})
+	mux.HandleFunc("POST /skills", func(w http.ResponseWriter, r *http.Request) {
+		if s.RefreshSkills == nil {
+			jsonOut(w, 501, map[string]any{"error": Fault{"unsupported", "skill refresh is unavailable"}})
+			return
+		}
+		report, err := s.RefreshSkills()
+		if err != nil {
+			replyError(w, "", &Fault{"skill_refresh_failed", err.Error()})
+			return
+		}
+		jsonOut(w, 200, report)
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
@@ -120,7 +179,7 @@ func (s *Server) Handler() http.Handler {
 		origin := r.Header.Get("Origin")
 		// Extension pages reach /extension, and /ping and /pair before they
 		// have a token. Every other caller sends no Origin.
-		extensionPath := r.URL.Path == "/extension" || r.URL.Path == "/ping" || r.URL.Path == "/pair"
+		extensionPath := r.URL.Path == "/extension" || r.URL.Path == "/ping" || r.URL.Path == "/pair" || r.URL.Path == "/filters/payload"
 		if origin != "" && !(extensionPath && originBrowser(origin) != "") {
 			http.Error(w, "web origins are not allowed", 403)
 			return
@@ -448,6 +507,47 @@ const maxHello = MaxSessions*(96*utf8.UTFMax+3) + 128 + 4<<10
 // checkHello validates the extension's hello against its Origin. Extensions
 // without a browser field are Chrome extensions from before Firefox support.
 var extensionRelease = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$`)
+var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func (s *Server) handleFiltersUpdate(w http.ResponseWriter, r *http.Request) {
+	if s.UpdateFilters == nil {
+		jsonOut(w, 501, map[string]any{"error": Fault{"unsupported", "filters update is unavailable"}})
+		return
+	}
+	const maxBody = 65 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		jsonOut(w, 400, Reply{Error: &Fault{"invalid_request", err.Error()}})
+		return
+	}
+	var path string
+	var raw []byte
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/octet-stream") {
+		raw = body
+	} else if len(bytes.TrimSpace(body)) > 0 {
+		var req struct {
+			Path string `json:"path"`
+		}
+		d := json.NewDecoder(bytes.NewReader(body))
+		d.DisallowUnknownFields()
+		if err := d.Decode(&req); err != nil {
+			jsonOut(w, 400, Reply{Error: &Fault{"invalid_request", err.Error()}})
+			return
+		}
+		if req.Path != "" && !filepath.IsAbs(req.Path) {
+			jsonOut(w, 400, Reply{Error: &Fault{"invalid_args", "filters path must be absolute"}})
+			return
+		}
+		path = req.Path
+	}
+	report, err := s.UpdateFilters(r.Context(), path, raw)
+	if err != nil {
+		replyError(w, "", &Fault{"filters_update_failed", err.Error()})
+		return
+	}
+	jsonOut(w, 200, report)
+}
 
 func checkHello(hello Packet, browser string) string {
 	claimed := hello.Browser
@@ -462,6 +562,9 @@ func checkHello(hello Packet, browser string) string {
 	}
 	if hello.ExtensionVersion != "" && !extensionRelease.MatchString(hello.ExtensionVersion) {
 		return "invalid extensionVersion"
+	}
+	if hello.FiltersSHA256 != "" && !sha256Pattern.MatchString(hello.FiltersSHA256) {
+		return "invalid filtersSha256"
 	}
 	if len(hello.Sessions) > MaxSessions {
 		return "hello lists more than 128 sessions"

@@ -22,6 +22,7 @@ import {
 import manifest from "../../package.json" with { type: "json" };
 import {
   daemonOffersChannel,
+  daemonOrigin,
   daemonRunning,
   readDaemonRelease,
   validToken,
@@ -37,6 +38,8 @@ const extensionVersion = manifest.version;
 export type Bridge = {
   hello: () => Promise<Hello>;
   execute: (command: Command, budget: Budget) => Promise<object>;
+  // Runs when the daemon pushes a verified filters.bin update over the bridge.
+  onFilters?: (sha256: string, bytes: Uint8Array) => Promise<boolean | void>;
   // Runs with every 20-second ping. Firefox suspends an event page after 30
   // idle seconds and counts extension API calls, not WebSocket traffic.
   heartbeat?: () => Promise<void>;
@@ -54,6 +57,14 @@ let settingsRevision = 0;
 let bridge: Bridge | undefined;
 const jobs = new Map<string, { abort: AbortController; session: string; action: string }>();
 const queues = new Map<string, { tail: Promise<void>; count: number }>();
+let filtersTail = Promise.resolve();
+
+function decodeBase64(text: string): Uint8Array {
+  const raw = atob(text);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
 
 // WebSocket.close accepts only 1000 and 3000–4999. These codes stand for 1008
 // (policy violation), 1009 (message too big) and 1011 (internal error).
@@ -420,11 +431,13 @@ async function connect(): Promise<void> {
         const message = JSON.parse(text) as
           | Request
           | {
-              type: "hello" | "cancel" | "pong";
+              type: "hello" | "cancel" | "pong" | "filters";
               protocol?: number;
               daemonVersion?: string;
               channel?: number;
               id?: string;
+              filtersSha256?: string;
+              data?: string;
             };
         if (message.type === "hello") {
           if (!keys) {
@@ -487,6 +500,37 @@ async function connect(): Promise<void> {
           }, 20000);
         } else if (message.type === "cancel") {
           if (message.id) jobs.get(message.id)?.abort.abort("the daemon cancelled the request");
+        } else if (message.type === "filters") {
+          if (
+            typeof message.filtersSha256 !== "string" ||
+            !/^[0-9a-f]{64}$/u.test(message.filtersSha256)
+          ) {
+            console.error("invalid filters update packet");
+            return;
+          }
+          const sha256 = message.filtersSha256;
+          const inlineData = typeof message.data === "string" ? message.data : undefined;
+          filtersTail = filtersTail
+            .then(async () => {
+              if (!bridge?.onFilters) return;
+              let bytes: Uint8Array;
+              if (inlineData !== undefined) {
+                bytes = decodeBase64(inlineData);
+              } else {
+                const res = await fetch(`${daemonOrigin}/filters/payload`, {
+                  cache: "no-store",
+                  headers: { Authorization: `Bearer ${token}` },
+                });
+                if (!res.ok) throw Error(`fetch filters payload: HTTP ${res.status}`);
+                bytes = new Uint8Array(await res.arrayBuffer());
+              }
+              await bridge.onFilters(sha256, bytes);
+              if (socket === connection && connection.readyState === WebSocket.OPEN)
+                emit({ type: "filters_ack", filtersSha256: sha256 }, connection);
+            })
+            .catch((error: Error) => {
+              console.error("apply filters update", fault(error).message);
+            });
         } else if (message.type === "request") {
           if (
             typeof message.id !== "string" ||
@@ -568,7 +612,17 @@ export function startBridge(options: Bridge): void {
   if (bridge) fail("internal", "bridge is already started");
   bridge = options;
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || (!changes.token && !changes.paused)) return;
+    if (area !== "local") return;
+    if (changes.preferences) {
+      const prev =
+        (changes.preferences.oldValue as { adblock?: boolean } | undefined)?.adblock ?? false;
+      const next =
+        (changes.preferences.newValue as { adblock?: boolean } | undefined)?.adblock ?? false;
+      if (prev !== next && socket?.readyState === WebSocket.OPEN) {
+        emit({ type: "adblock_setting", adblock: next }, socket);
+      }
+    }
+    if (!changes.token && !changes.paused) return;
     settingsRevision++;
     clearTimeout(retry);
     if (socket) socket.close(1000, "settings changed");

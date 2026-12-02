@@ -19,6 +19,7 @@ description: Commands of the omw daemon and command line client.
 | `omw service install`   | Start the daemon at login and start it now.                  |
 | `omw service uninstall` | Remove the login entry and stop the daemon.                  |
 | `omw update`            | Install the latest release and restart the daemon.           |
+| `omw filters`           | Inspect or hot-reload cached adblock filter lists.           |
 | `omw install-skill`     | Write the bundled agent guide below a directory.             |
 | `omw skill`             | Print the bundled agent guide.                               |
 | `omw version`           | Print the daemon version.                                    |
@@ -193,6 +194,7 @@ The macOS and Linux services keep the daemon running: `KeepAlive` on macOS, `Res
 ```sh
 omw update
 omw update --check
+omw update --daemon
 ```
 
 The daemon looks for releases on GitHub 30 seconds after it starts, unless it checked in the last six hours, and then every six hours. What it does with a newer release depends on the update mode:
@@ -225,18 +227,28 @@ A release with security fixes repeats its first line three times, in every mode 
     Install it now: omw update
 ```
 
-`omw update` installs the newest release, including one with breaking changes, then asks a running daemon to restart and waits up to 20 seconds for it to report the new version. `omw update --check` prints the newest release and installs nothing. `OMW_UPDATE_URL` replaces the release list with a mirror in the format of the GitHub releases API.
+`omw update` installs the newest release, including one with breaking changes, then asks a running daemon to restart and waits up to 20 seconds for it to report the new version. `omw update --check` prints the newest release and installs nothing. `omw update --daemon` sends `POST /update` to wake a running daemon immediately (sending `SIGHUP` on Unix also wakes the check loop) and restarts it when idle if an update is installed. `OMW_UPDATE_URL` replaces the release list with a mirror in the format of the GitHub releases API.
 
 The browser extensions update through the Chrome Web Store and Firefox Add-ons. Releases without breaking changes keep the wire protocol, so an updated daemon works with the installed extension.
+
+## filters
+
+```sh
+omw filters status
+omw filters update [--file PATH]
+```
+
+`filters` inspects or updates the daemon's cached `filters.bin` and pushes a hot-reload notification to connected extensions that have enabled **Adblock filter updates** in settings (off by default). Without `--file`, `omw filters update` downloads and verifies `filters.bin` from `OMW_FILTERS_URL` or the latest release archive. With `--file`, it validates and caches a local `filters.bin` file.
 
 ## install-skill and skill
 
 ```sh
 omw install-skill DIRECTORY
+omw install-skill --refresh [DIRECTORY]
 omw skill
 ```
 
-`install-skill` installs the guide and its offline references under `DIRECTORY/oh-my-webbridge/`. Use `omw install-skill --refresh DIRECTORY` after updating the binary to replace the bundled paths while preserving other files. Concurrent refreshes of one directory take turns through the lock file `DIRECTORY/.oh-my-webbridge.lock`.
+`install-skill` installs the guide and its offline references under `DIRECTORY/oh-my-webbridge/` and records `DIRECTORY` in `skills.json` inside the configuration directory. Use `omw install-skill --refresh DIRECTORY` to update one directory, or omit `DIRECTORY` to refresh every tracked directory. A daemon starting on a newer version also refreshes tracked directories in `skills.json` automatically. Concurrent refreshes of one directory take turns through the lock file `DIRECTORY/.oh-my-webbridge.lock`.
 
 `skill` prints the same guide to stdout.
 

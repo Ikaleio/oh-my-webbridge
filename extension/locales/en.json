@@ -151,6 +151,8 @@
   "groupPages": "Pages",
   "activityLabel": "Show agent activity",
   "activityDescription": "Shows an edge glow, a focus frame, the agent's pointer and a changed favicon on pages that an agent controls.",
+  "adblockLabel": "Adblock filter updates",
+  "adblockDescription": "Let the daemon download and hot-reload updated adblock filter lists. Disabled by default.",
   "scriptsLabel": "User scripts",
   "scriptsDescription": "The evaluate action needs user scripts.",
   "allowed": "Allowed",

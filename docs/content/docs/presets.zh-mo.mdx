@@ -54,7 +54,7 @@ omw call archive preset '{"cmd":"status"}'
 
 ## anti-ad [#anti-ad]
 
-這些清單在建置時編譯進擴充功能。`pnpm run filters:update` 會下載它們，並把 URL、SHA-256 值、日期與原始聲明記錄在 `third_party/filters/sources.lock.json`。擴充功能不會從第三方伺服器擷取規則或更新，離線時也能運作。
+這些清單在建置時編譯進擴充功能。`pnpm run filters:update` 會下載它們，並把 URL、SHA-256 值、日期與原始聲明記錄在 `third_party/filters/sources.lock.json`。預設情況下，擴充功能與 daemon 不會從網路下載規則更新，離線時也能運作。在擴充功能設定中手動開啓「廣告攔截規則熱更新」（或在 `config.json` 設定 `"adblock": true`）後，daemon 才會下載經過雜湊驗證的 `filters.bin` 並通知擴充功能熱更新。
 
 內含的清單：
 

@@ -177,3 +177,11 @@ export function forgetPreset(tabId: number): void {
   states.delete(tabId);
   releaseWhenIdle();
 }
+export async function refreshActivePresets(): Promise<void> {
+  const active = [...states.values()].filter((s) => s.config.name !== "none");
+  if (!active.length) return;
+  const next = await engine();
+  for (const s of active) {
+    if (s.config.name !== "none") s.engine = next;
+  }
+}

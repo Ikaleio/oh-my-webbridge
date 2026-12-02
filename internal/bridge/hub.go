@@ -62,6 +62,8 @@ type link struct {
 	browser          string
 	version          string
 	extensionVersion string
+	filtersSHA256    string
+	adblock          bool
 	conn             *websocket.Conn
 	// seal encrypts the frames of an omw.v2 connection; nil on omw.v1.
 	seal  *sealer
@@ -192,9 +194,10 @@ type BrowserStatus struct {
 	Compatibility    string `json:"compatibility,omitempty"`
 	// Channel is omw.v2 for an encrypted connection and omw.v1 for an
 	// unencrypted one; ExtensionKey is the fingerprint of the extension key.
-	Channel      string `json:"channel,omitempty"`
-	ExtensionKey string `json:"extensionKey,omitempty"`
-	rejectedAt   time.Time
+	Channel       string `json:"channel,omitempty"`
+	ExtensionKey  string `json:"extensionKey,omitempty"`
+	FiltersSHA256 string `json:"filtersSha256,omitempty"`
+	rejectedAt    time.Time
 }
 
 type Hub struct {
@@ -205,6 +208,11 @@ type Hub struct {
 	subs     map[*subscription]struct{}
 	bindings map[string]string
 	buffered int
+	// filtersSHA and filtersData hold the latest verified filters.bin to push
+	// to extensions on connect or reload when adblock updates are enabled.
+	filtersSHA  string
+	filtersData []byte
+	OnAdblock   func(enabled bool)
 	// When store is set, the bindings are saved there. revision counts their
 	// changes, saved is the revision last written, and saving orders the writes.
 	store    string
@@ -257,7 +265,7 @@ func (h *Hub) Browsers() []BrowserStatus {
 			if l.seal != nil {
 				channel, key = ChannelSubprotocol, l.seal.peer
 			}
-			out = append(out, BrowserStatus{Browser: browser, BrowserVersion: l.version, Connected: true, Protocol: Protocol, ExtensionVersion: l.extensionVersion, Compatibility: compat, Channel: channel, ExtensionKey: key})
+			out = append(out, BrowserStatus{Browser: browser, BrowserVersion: l.version, Connected: true, Protocol: Protocol, ExtensionVersion: l.extensionVersion, Compatibility: compat, Channel: channel, ExtensionKey: key, FiltersSHA256: l.filtersSHA256})
 		} else if status, ok := h.rejected[browser]; ok && time.Since(status.rejectedAt) < time.Minute {
 			out = append(out, status)
 		}
@@ -279,11 +287,53 @@ func (h *Hub) rejectProtocol(browser string, peer Packet) {
 	h.rejected[browser] = BrowserStatus{Browser: browser, BrowserVersion: peer.BrowserVersion, Protocol: peer.Protocol, ExtensionVersion: peer.ExtensionVersion, Compatibility: "incompatible-protocol", rejectedAt: time.Now()}
 }
 
+// FiltersPayload returns the cached filters SHA-256 and bytes if loaded.
+func (h *Hub) FiltersPayload() (string, []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.filtersSHA, h.filtersData
+}
+
+// SetFilters caches the latest verified filters payload and notifies every
+// connected extension whose adblock updates are enabled and SHA-256 differs.
+func (h *Hub) SetFilters(sha256 string, data []byte) {
+	if sha256 == "" || len(data) == 0 {
+		return
+	}
+	copied := slices.Clone(data)
+	h.mu.Lock()
+	h.filtersSHA = sha256
+	h.filtersData = copied
+	var targets []*link
+	for _, l := range h.links {
+		if l != nil && l.ready && l.adblock && l.filtersSHA256 != sha256 {
+			targets = append(targets, l)
+		}
+	}
+	h.mu.Unlock()
+	if len(targets) == 0 {
+		return
+	}
+	payload := encode(Packet{Type: "filters", FiltersSHA256: sha256})
+	for _, l := range targets {
+		go pushFiltersFrame(l, sha256, payload)
+	}
+}
+
+func pushFiltersFrame(l *link, sha256 string, payload []byte) {
+	ctx, cancel := context.WithTimeout(context.Background(), frameWriteTimeout)
+	defer cancel()
+	if err := l.write(l.queue.enter(), ctx.Done(), payload); err != nil {
+		slog.Warn("push filters update", "browser", l.browser, "sha256", sha256, "error", err)
+	}
+}
+
 // Attach registers one browser connection, answers its hello and serves it
 // until it closes. A second connection for an already connected browser is
 // refused; the other browser's connection is unaffected.
 func (h *Hub) Attach(ctx context.Context, c *websocket.Conn, browser string, peer Packet, seal *sealer, offer int) error {
-	l := &link{browser: browser, version: peer.BrowserVersion, extensionVersion: peer.ExtensionVersion, conn: c, seal: seal, closed: make(chan struct{})}
+	adblock := peer.Adblock != nil && *peer.Adblock
+	l := &link{browser: browser, version: peer.BrowserVersion, extensionVersion: peer.ExtensionVersion, filtersSHA256: peer.FiltersSHA256, adblock: adblock, conn: c, seal: seal, closed: make(chan struct{})}
 	h.mu.Lock()
 	if h.links[browser] != nil {
 		h.mu.Unlock()
@@ -292,9 +342,15 @@ func (h *Hub) Attach(ctx context.Context, c *websocket.Conn, browser string, pee
 	h.links[browser] = l
 	delete(h.rejected, browser)
 	conflicts := h.restore(browser, peer.Sessions)
+	pendingFiltersSHA := h.filtersSHA
+	pendingFiltersData := h.filtersData
+	onAdblock := h.OnAdblock
 	h.mu.Unlock()
 	defer h.detach(l)
 	h.save()
+	if adblock && onAdblock != nil {
+		go onAdblock(true)
+	}
 	if len(conflicts) > 0 {
 		slog.Warn("hello sessions already bound to another browser; keeping the existing binding", "browser", browser, "sessions", conflicts)
 	}
@@ -307,8 +363,12 @@ func (h *Hub) Attach(ctx context.Context, c *websocket.Conn, browser string, pee
 	h.mu.Lock()
 	l.ready = true
 	h.mu.Unlock()
-	if err := l.write(hello, ctx.Done(), encode(Packet{Type: "hello", Protocol: Protocol, DaemonVersion: Version, Channel: offer})); err != nil {
+	if err := l.write(hello, ctx.Done(), encode(Packet{Type: "hello", Protocol: Protocol, DaemonVersion: Version, Channel: offer, FiltersSHA256: pendingFiltersSHA})); err != nil {
 		return err
+	}
+	if adblock && pendingFiltersSHA != "" && len(pendingFiltersData) > 0 && peer.FiltersSHA256 != pendingFiltersSHA {
+		payload := encode(Packet{Type: "filters", FiltersSHA256: pendingFiltersSHA})
+		go pushFiltersFrame(l, pendingFiltersSHA, payload)
 	}
 	c.SetReadLimit(MaxMessage + frameOverhead)
 	for {
@@ -326,7 +386,22 @@ func (h *Hub) Attach(ctx context.Context, c *websocket.Conn, browser string, pee
 			}
 			continue
 		}
+		var notifyAdblock *bool
+		var pushCached bool
+		var pushSHA string
 		h.mu.Lock()
+		if msg.Type == "filters_ack" && msg.FiltersSHA256 != "" {
+			l.filtersSHA256 = msg.FiltersSHA256
+		}
+		if msg.Type == "adblock_setting" && msg.Adblock != nil {
+			l.adblock = *msg.Adblock
+			val := *msg.Adblock
+			notifyAdblock = &val
+			if val && h.filtersSHA != "" && len(h.filtersData) > 0 && l.filtersSHA256 != h.filtersSHA {
+				pushCached = true
+				pushSHA = h.filtersSHA
+			}
+		}
 		if msg.Type == "response" {
 			// A connection can only answer requests that were sent to it.
 			if p := h.pending[msg.ID]; p != nil && p.link == l && !p.responded {
@@ -362,6 +437,13 @@ func (h *Hub) Attach(ctx context.Context, c *websocket.Conn, browser string, pee
 			}
 		}
 		h.mu.Unlock()
+		if pushCached {
+			payload := encode(Packet{Type: "filters", FiltersSHA256: pushSHA})
+			go pushFiltersFrame(l, pushSHA, payload)
+		}
+		if notifyAdblock != nil && onAdblock != nil {
+			go onAdblock(*notifyAdblock)
+		}
 	}
 }
 

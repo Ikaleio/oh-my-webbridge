@@ -58,10 +58,14 @@ omw call [--browser chrome|firefox] [--timeout-ms N] SESSION ACTION [JSON|-]
 omw service install             start the daemon at login (launchd, systemd or the
                                 Windows Run key) and start it now
 omw service uninstall           remove the login entry and stop the daemon
-omw update [--check]            install the latest release now and restart the
-                                daemon, or only report it
+omw update [--check | --daemon]
+                                install the latest release now and restart the
+                                daemon, report it, or wake the running daemon
+omw filters [status | update [--file PATH]]
+                                inspect or hot-reload adblock filters.bin
 omw skill                       print the bundled agent guide
-omw install-skill [--refresh] DIRECTORY  install the guide and offline references
+omw install-skill [--refresh] [DIRECTORY]
+                                install or refresh the guide and offline references
 
 Use OMW_HOME for a separate configuration directory. The browser endpoint is
 fixed at 127.0.0.1:17373; no network-facing bind is supported.
@@ -77,10 +81,31 @@ instead, or OMW_UPDATE=off to stop checking.`)
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		if flags.NArg() != 1 {
-			return errors.New("usage: omw install-skill [--refresh] DIRECTORY")
+		if *refresh && flags.NArg() == 0 {
+			dir, err := config.Dir()
+			if err != nil {
+				return err
+			}
+			refreshed, err := skills.RefreshInstalled(dir, bridge.Version, time.Now())
+			if err != nil {
+				return err
+			}
+			fmt.Printf("refreshed %d skill installation(s)\n", len(refreshed))
+			return nil
 		}
-		return skills.Install(flags.Arg(0), *refresh)
+		if flags.NArg() != 1 {
+			return errors.New("usage: omw install-skill [--refresh] [DIRECTORY]")
+		}
+		parent := flags.Arg(0)
+		if err := skills.Install(parent, *refresh); err != nil {
+			return err
+		}
+		if dir, err := config.Dir(); err == nil {
+			if err := skills.Record(dir, parent, bridge.Version, time.Now()); err != nil {
+				slog.Warn("record installed skill", "dir", parent, "error", err)
+			}
+		}
+		return nil
 	}
 	var options serveOptions
 	if args[0] == "serve" {
@@ -123,6 +148,8 @@ instead, or OMW_UPDATE=off to stop checking.`)
 		return status(c)
 	case "update":
 		return updateCommand(c, args[1:])
+	case "filters":
+		return filtersCommand(c, args[1:])
 	case "stop":
 		return request(c, "POST", "/shutdown", nil)
 	case "start":
@@ -253,8 +280,11 @@ func clientRequest(c config.Config, method, path string, body []byte) (*http.Res
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
 	timeout := 5 * time.Second
-	if path == "/command" {
+	switch path {
+	case "/command":
 		timeout = 125 * time.Second
+	case "/update", "/filters":
+		timeout = 65 * time.Second
 	}
 	return (&http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: nil}}).Do(req)
 }
@@ -440,16 +470,115 @@ func serve(c config.Config) error {
 		restarting.Store(true)
 		stop()
 	}
-	go update.Daemon{
-		Dir:        c.Dir,
-		Exe:        exe,
-		Current:    bridge.Version,
-		Mode:       mode,
-		URL:        updateURL(),
-		Idle:       func() bool { return api.Hub.Inflight() == 0 },
-		Restart:    api.Restart,
-		FirstCheck: 30 * time.Second,
-	}.Run(ctx)
+	var adblockEnabled atomic.Bool
+	if c.Adblock || strings.EqualFold(os.Getenv("OMW_ADBLOCK"), "true") || os.Getenv("OMW_ADBLOCK") == "1" {
+		adblockEnabled.Store(true)
+	}
+	if adblockEnabled.Load() {
+		if cached, state, ok, err := update.ReadCachedFilters(c.Dir); err != nil {
+			slog.Warn("ignore invalid cached filters", "error", err)
+		} else if ok {
+			api.Hub.SetFilters(state.SHA256, cached)
+		}
+	}
+	if refreshed, err := skills.RefreshInstalled(c.Dir, bridge.Version, time.Now()); err != nil {
+		slog.Warn("refresh installed skills", "error", err)
+	} else if len(refreshed) > 0 {
+		slog.Info("refreshed installed skills", "count", len(refreshed), "version", bridge.Version)
+	}
+	updateTrigger := make(chan struct{}, 1)
+	watchReloadSignal(ctx, updateTrigger)
+	controller := update.NewController(update.Daemon{
+		Dir:            c.Dir,
+		Exe:            exe,
+		Current:        bridge.Version,
+		Mode:           mode,
+		URL:            updateURL(),
+		FiltersURL:     filtersURL(),
+		FiltersEnabled: adblockEnabled.Load,
+		Idle:           func() bool { return api.Hub.Inflight() == 0 },
+		Restart:        api.Restart,
+		FirstCheck:     30 * time.Second,
+		Trigger:        updateTrigger,
+		OnFilters:      api.Hub.SetFilters,
+	})
+	api.Hub.OnAdblock = func(enabled bool) {
+		adblockEnabled.Store(enabled)
+		if !enabled {
+			return
+		}
+		if cached, state, ok, err := update.ReadCachedFilters(c.Dir); err == nil && ok {
+			api.Hub.SetFilters(state.SHA256, cached)
+		}
+		go func() {
+			_, _, _ = controller.CheckFiltersNow(ctx)
+		}()
+	}
+	api.CheckUpdate = func(reqCtx context.Context) (any, error) {
+		state, installed, err := controller.CheckUpdateNow(reqCtx, ctx)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"checked":    state.Checked,
+			"current":    state.Current,
+			"latest":     state.Latest,
+			"installed":  state.Installed,
+			"restarting": installed,
+			"breaking":   state.Breaking,
+			"security":   state.Security,
+			"error":      state.Error,
+		}, nil
+	}
+	api.FiltersStatus = func() any {
+		state, err := update.ReadFilterState(c.Dir)
+		if err != nil {
+			return map[string]any{"error": err.Error()}
+		}
+		return state
+	}
+	api.UpdateFilters = func(reqCtx context.Context, path string, raw []byte) (any, error) {
+		if path != "" || len(raw) > 0 {
+			source := "upload"
+			if path != "" {
+				source = path
+				var err error
+				raw, err = os.ReadFile(path)
+				if err != nil {
+					return nil, err
+				}
+			}
+			saved, err := update.SaveCachedFilters(c.Dir, raw, bridge.Version, source, time.Now())
+			if err != nil {
+				return nil, err
+			}
+			api.Hub.SetFilters(saved.SHA256, raw)
+			return map[string]any{"updated": true, "state": saved}, nil
+		}
+		state, updated, err := controller.CheckFiltersNow(reqCtx)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"updated": updated, "state": state}, nil
+	}
+	api.SkillsStatus = func() any {
+		entries, err := skills.List(c.Dir)
+		if err != nil {
+			return map[string]any{"error": err.Error()}
+		}
+		if entries == nil {
+			entries = []skills.Entry{}
+		}
+		return map[string]any{"version": bridge.Version, "entries": entries}
+	}
+	api.RefreshSkills = func() (any, error) {
+		refreshed, err := skills.RefreshInstalled(c.Dir, bridge.Version, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"version": bridge.Version, "refreshed": refreshed}, nil
+	}
+	go controller.Run(ctx)
 	server := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 125 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	shutdownDone := make(chan struct{})
 	go func() {

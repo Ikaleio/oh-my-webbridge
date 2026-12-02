@@ -52,7 +52,7 @@ A session that has not selected a preset uses `anti-ad`, the default for new tas
 
 ## anti-ad
 
-The lists are compiled into the extension at build time. `pnpm run filters:update` downloads them and records the URL, SHA-256 value, date and original notices in `third_party/filters/sources.lock.json`. The extension does not fetch rules or updates from a third-party server, and it works offline.
+The lists are compiled into the extension at build time. `pnpm run filters:update` downloads them and records the URL, SHA-256 value, date and original notices in `third_party/filters/sources.lock.json`. By default, the extension and daemon do not download filter updates from the network and work offline. Enabling **Adblock filter updates** in the extension settings (or `"adblock": true` in `config.json`) lets the daemon download verified `filters.bin` updates and push hot-reload notifications to the extension.
 
 Included lists:
 

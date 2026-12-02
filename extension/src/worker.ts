@@ -1,4 +1,5 @@
-import { presetEvent } from "./presets.js";
+import { presetEvent, refreshActivePresets } from "./presets.js";
+import { applyFiltersUpdate, currentFiltersSha256 } from "./filters.js";
 import { debuggerDetached, execute, forgetTab, releasePageClients } from "./actions.js";
 import {
   actionFinished,
@@ -27,6 +28,7 @@ import { topDocument } from "./frames.js";
 import { frameEvent, resetScope } from "./frames.js";
 import { observe } from "./features.js";
 import { startReleaseCheck } from "./releases.js";
+import { readPreferences } from "./status.js";
 import type { Rect } from "./overlay.js";
 
 // User-Agent Client Hints are not part of TypeScript's DOM library.
@@ -37,10 +39,14 @@ type UserAgentData = {
 };
 async function hello(): Promise<Hello> {
   const agent = (navigator as Navigator & { userAgentData?: UserAgentData }).userAgentData;
-  const [sessions, versions] = await Promise.all([
+  const [sessions, versions, prefs] = await Promise.all([
     sessionNames(),
     agent?.getHighEntropyValues(["fullVersionList"]),
+    readPreferences().catch(() => ({ adblock: false })),
   ]);
+  const filtersSha256 = prefs.adblock
+    ? await currentFiltersSha256().catch(() => undefined)
+    : undefined;
   const browserVersion = versions?.fullVersionList.find(
     (entry) => entry.brand === "Chromium",
   )?.version;
@@ -50,6 +56,8 @@ async function hello(): Promise<Hello> {
     browser: "chrome",
     ...(browserVersion ? { browserVersion } : {}),
     sessions,
+    adblock: Boolean(prefs.adblock),
+    ...(filtersSha256 ? { filtersSha256 } : {}),
   };
 }
 chrome.debugger.onEvent.addListener((source, method, params) => {
@@ -163,4 +171,9 @@ void initSessions(releaseInherited).catch((error: Error) =>
   console.error("restore sessions", fault(error).message),
 );
 // Page CDP clients reach their tabs through one daemon connection only.
-startBridge({ hello, execute: tracked, disconnected: releasePageClients });
+startBridge({
+  hello,
+  execute: tracked,
+  onFilters: (sha256, bytes) => applyFiltersUpdate(bytes, sha256, refreshActivePresets),
+  disconnected: releasePageClients,
+});
