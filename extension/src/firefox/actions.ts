@@ -243,13 +243,16 @@ async function act(command: Command, budget: Budget): Promise<object> {
   if (reason) unsupported(action, reason);
   if (action === "batch") {
     const steps = batchSteps(args.steps);
-    const s = await getSession(name);
-    const watchTab =
-      steps.some((step) => step.action === "wait" && step.args?.idle !== undefined) &&
-      s.current !== undefined
-        ? s.current
-        : undefined;
-    const batchIdle = watchTab !== undefined ? watchNetworkIdle(watchTab) : undefined;
+    const hasIdleWait = steps.some(
+      (step) => step.action === "wait" && step.args?.idle !== undefined,
+    );
+    const batchIdles = new Map<number, ReturnType<typeof watchNetworkIdle>>();
+    const watchCurrentTab = async (): Promise<void> => {
+      if (!hasIdleWait) return;
+      const s = await getSession(name);
+      if (s.current !== undefined && !batchIdles.has(s.current))
+        batchIdles.set(s.current, watchNetworkIdle(s.current));
+    };
     // A failed step keeps its code and names its position: the steps before
     // it completed.
     const results: object[] = [];
@@ -257,6 +260,7 @@ async function act(command: Command, budget: Budget): Promise<object> {
       for (const [index, step] of steps.entries()) {
         try {
           budget.check();
+          await watchCurrentTab();
           results.push(await execute({ ...command, action: step.action, args: step.args }, budget));
         } catch (error) {
           const { code, message } = fault(error as Error);
@@ -265,7 +269,7 @@ async function act(command: Command, budget: Budget): Promise<object> {
       }
       return { results };
     } finally {
-      batchIdle?.stop();
+      for (const watcher of batchIdles.values()) watcher.stop();
     }
   }
   const s = await getSession(name);

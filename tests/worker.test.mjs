@@ -626,7 +626,7 @@ test("a closed daemon connection releases its page CDP clients' tabs", async (t)
   const listeners = {};
   const event = (name) => ({
     addListener: (fn) => {
-      listeners[name] = fn;
+      (listeners[name] ??= []).push(fn);
     },
   });
   const calls = [];
@@ -699,7 +699,7 @@ test("a closed daemon connection releases its page CDP clients' tabs", async (t)
   t.after(async () => {
     paused = true;
     for (const socket of sockets) socket.close();
-    listeners.storage?.({ paused: { newValue: true } }, "local");
+    for (const fn of listeners.storage ?? []) fn({ paused: { newValue: true } }, "local");
     await setImmediate();
     globalThis.chrome = originalChrome;
     globalThis.WebSocket = originalSocket;
@@ -743,11 +743,148 @@ test("a closed daemon connection releases its page CDP clients' tabs", async (t)
     calls.map((c) => c.method),
     ["attach", "detach"],
   );
-  listeners.alarm({ name: "reconnect" });
+  for (const fn of listeners.alarm ?? []) fn({ name: "reconnect" });
   while (sockets.length < 2) await setImmediate();
   await ready(sockets[1]);
   const second = await call(sockets[1], "attach-2", `cdp-${"2".repeat(32)}`, "cdp_attach", {
     tabId: 5,
   });
   assert.deepEqual(second.result, { attached: true }, "the next daemon's client attaches");
+});
+
+test("tabs.onUpdated keeps references across attached same-document URL changes and clears them on loading", async (t) => {
+  const token = "a".repeat(64);
+  const listeners = {};
+  const event = (name) => ({
+    addListener: (fn) => {
+      (listeners[name] ??= []).push(fn);
+    },
+  });
+  let stored = {};
+  let paused = false;
+  const tab = { id: 5, url: "https://example.test/", status: "complete" };
+  const originalChrome = globalThis.chrome;
+  const originalSocket = globalThis.WebSocket;
+  globalThis.chrome = {
+    storage: {
+      local: { get: async () => ({ token, paused, checkForReleases: false }) },
+      session: {
+        get: async () => structuredClone(stored),
+        set: async (value) => {
+          stored = { ...stored, ...structuredClone(value) };
+        },
+      },
+      onChanged: event("storage"),
+    },
+    action: { setBadgeText: async () => {}, setIcon: async () => {}, setTitle: async () => {} },
+    i18n: { getUILanguage: () => "en" },
+    debugger: {
+      onEvent: event("debuggerEvent"),
+      onDetach: event("debuggerDetach"),
+      getTargets: async () => [],
+      attach: async () => {},
+      detach: async () => {},
+      sendCommand: async (_target, method) => {
+        if (method === "Accessibility.getFullAXTree") {
+          return {
+            nodes: [
+              {
+                nodeId: "1",
+                ignored: false,
+                role: { value: "button" },
+                name: { value: "Save" },
+                backendDOMNodeId: 10,
+              },
+            ],
+          };
+        }
+        if (method === "DOM.resolveNode") return { object: { type: "object", objectId: "obj-10" } };
+        if (method === "Runtime.callFunctionOn")
+          return { result: { type: "boolean", value: true } };
+        return {};
+      },
+    },
+    tabs: {
+      get: async (id) => ({ ...tab, id }),
+      query: async () => [tab],
+      onRemoved: event("tabRemoved"),
+      onUpdated: event("tabUpdated"),
+    },
+    tabGroups: { onRemoved: event("groupRemoved") },
+    alarms: { onAlarm: event("alarm"), create: async () => {} },
+    runtime: { onStartup: event("startup"), onInstalled: event("installed") },
+  };
+  const sockets = [];
+  globalThis.WebSocket = class {
+    static OPEN = 1;
+    static CLOSED = 3;
+    readyState = 0;
+    bufferedAmount = 0;
+    responses = new Map();
+    constructor() {
+      sockets.push(this);
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+    send(wire) {
+      const message = JSON.parse(wire);
+      if (message.type === "hello")
+        queueMicrotask(() =>
+          this.onmessage?.({
+            data: JSON.stringify({ type: "hello", protocol: 1, daemonVersion: manifest.version }),
+          }),
+        );
+      if (message.type === "response") this.responses.set(message.id, message);
+    }
+    close() {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  };
+  t.after(async () => {
+    paused = true;
+    for (const socket of sockets) socket.close();
+    for (const fn of listeners.storage ?? []) fn({ paused: { newValue: true } }, "local");
+    await setImmediate();
+    globalThis.chrome = originalChrome;
+    globalThis.WebSocket = originalSocket;
+  });
+  const result = await build({
+    entryPoints: ["extension/src/worker.ts"],
+    bundle: true,
+    format: "esm",
+    platform: "browser",
+    write: false,
+  });
+  await import(
+    `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}#spa-onupdated`
+  );
+  const socket = sockets[0];
+  while (!socket?.onmessage || socket.readyState !== 1) await setImmediate();
+  const call = async (id, action, args) => {
+    socket.onmessage({
+      data: JSON.stringify({
+        type: "request",
+        id,
+        command: { session: "task", action, args },
+        deadline: Date.now() + 5000,
+      }),
+    });
+    while (!socket.responses.has(id)) await setImmediate();
+    return socket.responses.get(id);
+  };
+  await call("1", "borrow_tab", { tabId: 5 });
+  const snap = await call("2", "snapshot", {});
+  const ref = snap.result.tree.trim().split(" ")[0];
+  for (const fn of listeners.tabUpdated ?? []) fn(5, { url: "https://example.test/#section" });
+  const sameDoc = await call("3", "is", { selector: ref, state: "visible" });
+  assert.equal(sameDoc.result.value, true);
+  for (const fn of listeners.tabUpdated ?? [])
+    fn(5, { status: "loading", url: "https://example.test/next" });
+  const nextDoc = await call("4", "is", { selector: ref, state: "visible" });
+  assert.equal(nextDoc.error.code, "stale_ref");
+  await call("5", "close_session", {});
 });
