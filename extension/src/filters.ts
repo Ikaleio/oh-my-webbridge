@@ -107,29 +107,27 @@ let enginePromise: Promise<FiltersEngine> | undefined;
 let idle: ReturnType<typeof setTimeout> | undefined;
 let activeFiltersSha256: string | undefined;
 
-async function fetchBundledFilters(): Promise<{ bytes: Uint8Array; sha256: string }> {
+async function fetchBundledFilters(): Promise<Uint8Array> {
   const response = await fetch(chrome.runtime.getURL("filters.bin"));
   if (!response.ok) throw Error(`bundled filters: ${response.status}`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  const sha256 = await sha256Hex(bytes);
-  return { bytes, sha256 };
+  return new Uint8Array(await response.arrayBuffer());
 }
 
 export function engine(): Promise<FiltersEngine> {
   enginePromise ??= (async () => {
-    const stored = await readStoredFilters();
-    if (stored) {
-      try {
-        const loaded = FiltersEngine.deserialize(stored.bytes);
-        activeFiltersSha256 = stored.sha256;
-        return loaded;
-      } catch {
-        await clearStoredFilters();
+    if (typeof caches !== "undefined") {
+      const stored = await readStoredFilters();
+      if (stored) {
+        try {
+          const loaded = FiltersEngine.deserialize(stored.bytes);
+          activeFiltersSha256 = stored.sha256;
+          return loaded;
+        } catch {
+          await clearStoredFilters();
+        }
       }
     }
-    const bundled = await fetchBundledFilters();
-    activeFiltersSha256 = bundled.sha256;
-    return FiltersEngine.deserialize(bundled.bytes);
+    return FiltersEngine.deserialize(await fetchBundledFilters());
   })();
   return enginePromise;
 }
@@ -141,9 +139,10 @@ export async function currentFiltersSha256(): Promise<string> {
     activeFiltersSha256 = meta.sha256;
     return meta.sha256;
   }
-  const bundled = await fetchBundledFilters();
-  activeFiltersSha256 = bundled.sha256;
-  return bundled.sha256;
+  const bytes = await fetchBundledFilters();
+  const digest = await sha256Hex(bytes);
+  activeFiltersSha256 = digest;
+  return digest;
 }
 
 export async function applyFiltersUpdate(
