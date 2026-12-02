@@ -1094,13 +1094,13 @@ async function run(command: Command, budget: Budget): Promise<object> {
       try {
         for (;;) {
           const settled = await waitCheck(budget, async () => {
+            if (!(await evaluate<boolean>(tabId, installExpr))) return false;
             if (hasOther) {
               const cond = await waitCondition(tabId, args);
               if (cond === (args.state === "hidden")) return false;
             }
             const net = netIdle.state();
-            if (net.inflight > 0 || Date.now() - net.lastActivity < quietMs) return false;
-            return evaluate<boolean>(tabId, installExpr);
+            return net.inflight === 0 && Date.now() - net.lastActivity >= quietMs;
           });
           if (settled) return { success: true };
           await nextPoll(budget);

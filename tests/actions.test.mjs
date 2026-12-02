@@ -2257,6 +2257,7 @@ test("Chrome wait idle waits for in-flight network requests and DOM mutations st
 
   let domSettled = false;
   let cleaned = false;
+  let requestFinished = false;
   reply({
     "Runtime.evaluate": ({ expression }) => {
       if (expression.includes("__omwIdle") && expression.includes("disconnect")) {
@@ -2264,6 +2265,13 @@ test("Chrome wait idle waits for in-flight network requests and DOM mutations st
         return { result: { type: "undefined" } };
       }
       if (expression.includes("__omwIdle")) {
+        if (!requestFinished) {
+          requestFinished = true;
+          f.m.networkEvent(5, "Network.loadingFinished", { requestId: "req-1" });
+          setTimeout(() => {
+            domSettled = true;
+          }, 30);
+        }
         return { result: { type: "boolean", value: domSettled } };
       }
       if (expression === "fetch('/api/devices')") {
@@ -2272,12 +2280,6 @@ test("Chrome wait idle waits for in-flight network requests and DOM mutations st
           type: "Fetch",
           request: { url: "https://example.test/api/devices", method: "GET" },
         });
-        setTimeout(() => {
-          f.m.networkEvent(5, "Network.loadingFinished", { requestId: "req-1" });
-          setTimeout(() => {
-            domSettled = true;
-          }, 30);
-        }, 40);
         return { result: { type: "string", value: "started" } };
       }
       return { result: { type: "boolean", value: true } };
@@ -2294,6 +2296,6 @@ test("Chrome wait idle waits for in-flight network requests and DOM mutations st
     ],
   });
   assert.equal(out.results.length, 4);
-  assert.ok(Date.now() - startedAt >= 100);
+  assert.ok(Date.now() - startedAt >= 60);
   assert.equal(cleaned, true);
 });

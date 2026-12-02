@@ -508,14 +508,13 @@ async function act(command: Command, budget: Budget): Promise<object> {
               const ok = await waitCondition(tabId, { expression: args.expression });
               if (!ok) return false;
             }
-            const net = netIdle.state();
-            if (net.inflight > 0 || Date.now() - net.lastActivity < quietMs) return false;
             const domOk = await waitCondition(tabId, {
               ...args,
               expression: undefined,
               handle: token,
             });
-            return domOk === true;
+            const net = netIdle.state();
+            return domOk === true && net.inflight === 0 && Date.now() - net.lastActivity >= quietMs;
           });
           if (settled) return { success: true };
           await nextPoll(budget);

@@ -1533,7 +1533,6 @@ function wait(args: PageArgs): Json {
     const baseOk = hasOther ? matched !== (args.state === "hidden") : true;
     const settled =
       baseOk && document.readyState === "complete" && performance.now() - entry.at >= quietMs;
-    if (settled) stopIdle(key);
     return { matched: settled };
   }
   return { matched };
