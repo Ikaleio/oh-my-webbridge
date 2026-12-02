@@ -28,18 +28,142 @@ export function presetConfig(args: Args = {}, previous?: Preset): Preset {
   };
 }
 
-// One engine per background instance, loaded from the bundled filters.bin on
-// first use and dropped 30 s after the last filtering tab lets it go.
+const cacheName = "omw-filters-v1";
+const binCacheKey = "https://omw.local/filters.bin";
+const metaCacheKey = "https://omw.local/filters.json";
+
+type StoredMeta = { sha256: string };
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function openFilterCache(): Promise<Cache | undefined> {
+  if (typeof caches === "undefined") return undefined;
+  try {
+    return await caches.open(cacheName);
+  } catch {
+    return undefined;
+  }
+}
+
+async function clearStoredFilters(): Promise<void> {
+  const cache = await openFilterCache();
+  if (!cache) return;
+  await Promise.all([cache.delete(binCacheKey), cache.delete(metaCacheKey)]).catch(() => {});
+}
+
+async function readStoredMeta(): Promise<StoredMeta | undefined> {
+  const cache = await openFilterCache();
+  if (!cache) return undefined;
+  const res = await cache.match(metaCacheKey);
+  if (!res) return undefined;
+  try {
+    const meta = (await res.json()) as Partial<StoredMeta>;
+    return typeof meta.sha256 === "string" && /^[0-9a-f]{64}$/u.test(meta.sha256)
+      ? { sha256: meta.sha256 }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readStoredFilters(): Promise<{ bytes: Uint8Array; sha256: string } | undefined> {
+  const cache = await openFilterCache();
+  if (!cache) return undefined;
+  const meta = await readStoredMeta();
+  const bin = await cache.match(binCacheKey);
+  if (!meta || !bin) return undefined;
+  const bytes = new Uint8Array(await bin.arrayBuffer());
+  if (!bytes.length || (await sha256Hex(bytes)) !== meta.sha256) {
+    await clearStoredFilters();
+    return undefined;
+  }
+  return { bytes, sha256: meta.sha256 };
+}
+
+async function writeStoredFilters(bytes: Uint8Array, sha256: string): Promise<void> {
+  const cache = await openFilterCache();
+  if (!cache) return;
+  await cache.put(
+    binCacheKey,
+    new Response(new Uint8Array(bytes), {
+      headers: { "content-type": "application/octet-stream" },
+    }),
+  );
+  await cache.put(
+    metaCacheKey,
+    new Response(JSON.stringify({ sha256 }), {
+      headers: { "content-type": "application/json" },
+    }),
+  );
+}
+
+// One engine per background instance, loaded from hot-updated Cache storage
+// or the bundled filters.bin on first use, and dropped 30 s after the last
+// filtering tab lets it go.
 let enginePromise: Promise<FiltersEngine> | undefined;
 let idle: ReturnType<typeof setTimeout> | undefined;
+let activeFiltersSha256: string | undefined;
+
+async function fetchBundledFilters(): Promise<Uint8Array> {
+  const response = await fetch(chrome.runtime.getURL("filters.bin"));
+  if (!response.ok) throw Error(`bundled filters: ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 export function engine(): Promise<FiltersEngine> {
   enginePromise ??= (async () => {
-    const response = await fetch(chrome.runtime.getURL("filters.bin"));
-    if (!response.ok) throw Error(`bundled filters: ${response.status}`);
-    return FiltersEngine.deserialize(new Uint8Array(await response.arrayBuffer()));
+    if (typeof caches !== "undefined") {
+      const stored = await readStoredFilters();
+      if (stored) {
+        try {
+          const loaded = FiltersEngine.deserialize(stored.bytes);
+          activeFiltersSha256 = stored.sha256;
+          return loaded;
+        } catch {
+          await clearStoredFilters();
+        }
+      }
+    }
+    return FiltersEngine.deserialize(await fetchBundledFilters());
   })();
   return enginePromise;
 }
+
+export async function currentFiltersSha256(): Promise<string> {
+  if (activeFiltersSha256) return activeFiltersSha256;
+  const meta = await readStoredMeta();
+  if (meta) {
+    activeFiltersSha256 = meta.sha256;
+    return meta.sha256;
+  }
+  const bytes = await fetchBundledFilters();
+  const digest = await sha256Hex(bytes);
+  activeFiltersSha256 = digest;
+  return digest;
+}
+
+export async function applyFiltersUpdate(
+  bytes: Uint8Array,
+  expectedSha256: string,
+  onApplied?: () => Promise<void> | void,
+): Promise<boolean> {
+  if (!/^[0-9a-f]{64}$/u.test(expectedSha256))
+    throw Error(`invalid filters sha256: ${expectedSha256}`);
+  if (activeFiltersSha256 === expectedSha256) return false;
+  const actual = await sha256Hex(bytes);
+  if (actual !== expectedSha256)
+    throw Error(`filters sha256 mismatch: got ${actual}, want ${expectedSha256}`);
+  const next = FiltersEngine.deserialize(bytes);
+  await writeStoredFilters(bytes, expectedSha256);
+  activeFiltersSha256 = expectedSha256;
+  enginePromise = Promise.resolve(next);
+  await onApplied?.();
+  return true;
+}
+
 // Lets the next engine() call load the lists again, after a failed load.
 export function forgetEngine(): void {
   enginePromise = undefined;

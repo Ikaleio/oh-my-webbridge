@@ -11,15 +11,33 @@ import { startIndicator } from "../indicator.js";
 import type { Rect } from "../overlay.js";
 import { fault, type Budget, type Command, type Hello, type Json } from "../protocol.js";
 import { startReleaseCheck } from "../releases.js";
+import { readPreferences } from "../status.js";
 import { currentTab, initSessions, removed, removedGroup, sessionNames } from "../state.js";
+import { applyFiltersUpdate, currentFiltersSha256 } from "../filters.js";
 import { paintFirefox } from "./layer.js";
 import { refreshSiteAccess } from "./access.js";
 import { execute, forgetTab } from "./actions.js";
 import { callPage, resetScope, scopeOf } from "./inject.js";
+import { refreshActivePresets } from "./presets.js";
 
 async function hello(): Promise<Hello> {
-  const [sessions, info] = await Promise.all([sessionNames(), chrome.runtime.getBrowserInfo()]);
-  return { type: "hello", protocol: 1, browser: "firefox", browserVersion: info.version, sessions };
+  const [sessions, info, prefs] = await Promise.all([
+    sessionNames(),
+    chrome.runtime.getBrowserInfo(),
+    readPreferences().catch(() => ({ adblock: false })),
+  ]);
+  const filtersSha256 = prefs.adblock
+    ? await currentFiltersSha256().catch(() => undefined)
+    : undefined;
+  return {
+    type: "hello",
+    protocol: 1,
+    browser: "firefox",
+    browserVersion: info.version,
+    sessions,
+    ...(prefs.adblock ? { adblock: true } : {}),
+    ...(filtersSha256 ? { filtersSha256 } : {}),
+  };
 }
 chrome.tabs.onRemoved.addListener((tabId) => {
   forgetTab(tabId);
@@ -102,6 +120,7 @@ startActivity(paintFirefox);
 startBridge({
   hello,
   execute: tracked,
+  onFilters: (sha256, bytes) => applyFiltersUpdate(bytes, sha256, refreshActivePresets),
   // Any extension API call resets the event page idle timer.
   heartbeat: async () => {
     await chrome.tabs.query({ active: true, lastFocusedWindow: true });

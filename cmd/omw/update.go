@@ -37,6 +37,10 @@ func updateURL() string {
 	return update.DefaultURL
 }
 
+func filtersURL() string {
+	return os.Getenv("OMW_FILTERS_URL")
+}
+
 // executable is the resolved path of the running omw.
 func executable() (string, error) {
 	exe, err := os.Executable()
@@ -109,11 +113,15 @@ func updateLine(c config.Config) error {
 }
 
 // updateCommand installs the newest release, breaking or not, and restarts
-// a running daemon on it. With --check it only reports the release.
+// a running daemon on it. With --check it only reports the release; with
+// --daemon it wakes the running daemon to run its update check immediately.
 func updateCommand(c config.Config, args []string) error {
+	if len(args) == 1 && args[0] == "--daemon" {
+		return request(c, "POST", "/update", nil)
+	}
 	check := len(args) == 1 && args[0] == "--check"
 	if len(args) > 1 || len(args) == 1 && !check {
-		return errors.New("usage: omw update [--check]")
+		return errors.New("usage: omw update [--check | --daemon]")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -224,4 +232,27 @@ func relaunch(c config.Config, exe string) error {
 	}
 	slog.Info("started the updated binary", "pid", process.Pid)
 	return process.Release()
+}
+
+// filtersCommand inspects or updates cached adblock filter rules on the daemon.
+func filtersCommand(c config.Config, args []string) error {
+	if len(args) == 0 || (len(args) == 1 && args[0] == "status") {
+		return request(c, "GET", "/filters", nil)
+	}
+	if args[0] != "update" {
+		return errors.New("usage: omw filters [status | update [--file PATH]]")
+	}
+	var body []byte
+	if len(args) == 3 && args[1] == "--file" {
+		abs, err := filepath.Abs(args[2])
+		if err != nil {
+			return err
+		}
+		if body, err = json.Marshal(map[string]string{"path": abs}); err != nil {
+			return err
+		}
+	} else if len(args) != 1 {
+		return errors.New("usage: omw filters [status | update [--file PATH]]")
+	}
+	return request(c, "POST", "/filters", body)
 }

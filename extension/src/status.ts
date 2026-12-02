@@ -55,8 +55,12 @@ export function peerMessage(versions: PeerVersions) {
 export type Control = { session: string; borrowed: boolean; busy: boolean };
 export type Controls = Record<string, Control>;
 
-export type Preferences = { activityLayer: boolean; language: LanguageChoice };
-export const defaultPreferences: Preferences = { activityLayer: true, language: "auto" };
+export type Preferences = { activityLayer: boolean; language: LanguageChoice; adblock: boolean };
+export const defaultPreferences: Preferences = {
+  activityLayer: true,
+  language: "auto",
+  adblock: false,
+};
 
 export type Settings = {
   token?: string;

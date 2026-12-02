@@ -225,6 +225,13 @@ export function Settings(): React.ReactElement {
               onCheckedChange={(on) => void setPreference("activityLayer", on)}
             />
           </Row>
+          <Row description={t("adblockDescription")} htmlFor="adblock" label={t("adblockLabel")}>
+            <Switch
+              checked={preferences?.adblock ?? false}
+              id="adblock"
+              onCheckedChange={(on) => void setPreference("adblock", on)}
+            />
+          </Row>
           {isFirefox && (
             <Row description={t("scriptsDescription")} label={t("scriptsLabel")}>
               {scripts ? (

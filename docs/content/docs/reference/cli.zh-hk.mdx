@@ -21,6 +21,7 @@ description: omw daemon 與命令列用户端的指令。
 | `omw service install`   | 登入時啓動 daemon，並立即啓動。                    |
 | `omw service uninstall` | 移除登入項目並停止 daemon。                        |
 | `omw update`            | 安裝最新發行版本並重新啓動 daemon。                |
+| `omw filters`           | 檢視或熱更新快取的廣告過濾規則。                   |
 | `omw install-skill`     | 把內附的 Agent 指南寫入指定目錄之下。              |
 | `omw skill`             | 印出內附的 Agent 指南。                            |
 | `omw version`           | 印出 daemon 版本。                                 |
@@ -195,6 +196,7 @@ macOS 與 Linux 的服務讓 daemon 持續執行：macOS 使用 `KeepAlive`，Li
 ```sh
 omw update
 omw update --check
+omw update --daemon
 ```
 
 daemon 啓動 30 秒後會到 GitHub 查詢發行版本（過去六小時內已查詢過則略過），之後每六小時查詢一次。遇到較新的發行版本時，處理方式取決於更新模式：
@@ -227,18 +229,28 @@ daemon 啓動 30 秒後會到 GitHub 查詢發行版本（過去六小時內已�
     Install it now: omw update
 ```
 
-`omw update` 會安裝最新的發行版本（包括含破壞性變更的版本），然後要求執行中的 daemon 重新啓動，並最多等待 20 秒讓它回報新版本。`omw update --check` 只印出最新的發行版本，不安裝任何東西。`OMW_UPDATE_URL` 可把發行版本清單換成格式與 GitHub releases API 相同的鏡像。
+`omw update` 會安裝最新的發行版本（包括含破壞性變更的版本），然後要求執行中的 daemon 重新啓動，並最多等待 20 秒讓它回報新版本。`omw update --check` 只印出最新的發行版本，不安裝任何東西。`omw update --daemon` 透過 `POST /update` 立即喚醒執行中的 daemon 執行更新檢查（在 Unix 上送出 `SIGHUP` 也能立即喚醒檢查迴圈），並在安裝完成且沒有在途指令後自動重新啓動。`OMW_UPDATE_URL` 可把發行版本清單換成格式與 GitHub releases API 相同的鏡像。
 
 瀏覽器擴充功能透過 Chrome Web Store 與 Firefox Add-ons 更新。沒有破壞性變更的發行版本保留相同的通訊協定，所以更新後的 daemon 可與已安裝的擴充功能搭配使用。
+
+## filters [#filters]
+
+```sh
+omw filters status
+omw filters update [--file PATH]
+```
+
+`filters` 用來檢視或更新 daemon 快取的 `filters.bin`，並向已在擴充功能設定中開啓「廣告攔截規則熱更新」（預設關閉）的連線推播熱更新通知。未指定 `--file` 時，`omw filters update` 會從 `OMW_FILTERS_URL` 或最新發行版封存檔下載並驗證 `filters.bin`；指定 `--file` 時則載入並快取本機檔案。
 
 ## install-skill 與 skill [#install-skill-and-skill]
 
 ```sh
 omw install-skill DIRECTORY
+omw install-skill --refresh [DIRECTORY]
 omw skill
 ```
 
-`install-skill` 會將指南和離線參考文件安裝到 `DIRECTORY/oh-my-webbridge/`。更新執行檔後，使用 `omw install-skill --refresh DIRECTORY` 更新內附文件，並保留其他檔案。同一目錄的多個更新會透過鎖定檔 `DIRECTORY/.oh-my-webbridge.lock` 依序進行。
+`install-skill` 會將指南和離線參考文件安裝到 `DIRECTORY/oh-my-webbridge/`，並將 `DIRECTORY` 記錄在組態目錄的 `skills.json` 中。使用 `omw install-skill --refresh DIRECTORY` 可更新單一目錄；省略 `DIRECTORY` 則重新整理所有已記錄的目錄。新版本 daemon 啓動時也會自動重新整理 `skills.json` 中的目錄。同一目錄的多個更新會透過鎖定檔 `DIRECTORY/.oh-my-webbridge.lock` 依序進行。
 
 `skill` 把同一份指南印到 stdout。
 

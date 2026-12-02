@@ -151,6 +151,8 @@
   "groupPages": "網頁",
   "activityLabel": "顯示 Agent 活動",
   "activityDescription": "在 Agent 控制的網頁上顯示邊緣光暈、焦點框與 Agent 的指標，並更換網站圖示。",
+  "adblockLabel": "廣告攔截規則熱更新",
+  "adblockDescription": "允許 daemon 下載並熱更新最新的廣告過濾規則。預設關閉。",
   "scriptsLabel": "使用者指令碼",
   "scriptsDescription": "evaluate 動作需要使用者指令碼。",
   "allowed": "已允許",

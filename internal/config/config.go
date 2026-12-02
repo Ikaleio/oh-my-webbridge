@@ -20,6 +20,8 @@ type Config struct {
 	// Update is auto, notify or off; see internal/update. OMW_UPDATE takes
 	// precedence.
 	Update string `json:"update,omitempty"`
+	// Adblock enables background filter list downloads and hot reloads.
+	Adblock bool `json:"adblock,omitempty"`
 }
 
 // Dir is the configuration directory: OMW_HOME, or oh-my-webbridge in the

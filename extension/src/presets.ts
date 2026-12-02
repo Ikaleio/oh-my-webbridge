@@ -50,8 +50,12 @@ async function forgetTransition(tabId: number, settled: Promise<void>): Promise<
 function updateNetwork(s: State): void {
   s.network = [...s.sessions.values()].some((target) => target.ready);
 }
-function releaseWhenIdle(): void {
+export function releaseWhenIdle(): void {
   releaseEngineWhenIdle(() => [...states.values()].some((s) => s.config.name !== "none"));
+}
+export async function refreshActivePresets(): Promise<void> {
+  await engine();
+  releaseWhenIdle();
 }
 function command(
   tabId: number,
