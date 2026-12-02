@@ -105,32 +105,51 @@ export async function feature(
     case "check":
     case "uncheck": {
       const expected = action === "check";
-      const state = await onNode<{ checked: boolean; kind: string }>(
+      const target = stringArg(selector, "selector");
+      const state = await onNode<{
+        native: boolean;
+        radio: boolean;
+        valid: boolean;
+        checked: boolean;
+      }>(
         tabId,
-        stringArg(selector, "selector"),
-        "function(){return {checked:!!this.checked,kind:this.type}} ",
+        target,
+        `function(){if(this instanceof HTMLInputElement&&(this.type==='checkbox'||this.type==='radio'))return {native:true,radio:this.type==='radio',valid:true,checked:!!this.checked};const role=(this.getAttribute('role')??'').trim().toLowerCase().split(/\\s+/)[0]??'';if(['checkbox','switch','menuitemcheckbox','radio','menuitemradio'].includes(role))return {native:false,radio:role==='radio'||role==='menuitemradio',valid:true,checked:this.getAttribute('aria-checked')==='true'};return {native:false,radio:false,valid:false,checked:false};}`,
       );
-      if (!["checkbox", "radio"].includes(state.kind) || (!expected && state.kind === "radio"))
-        fail("invalid_args", "expected checkbox (radio supports check only)");
+      if (!state.valid || (!expected && state.radio))
+        fail("invalid_args", "expected checkbox or switch (radio supports check only)");
       if (state.checked !== expected) {
-        await nodeCommand(tabId, selector!, "DOM.focus");
-        await send(tabId, "Input.dispatchKeyEvent", {
-          type: "keyDown",
-          key: " ",
-          code: "Space",
-          windowsVirtualKeyCode: 32,
-          text: " ",
-        });
-        await send(tabId, "Input.dispatchKeyEvent", {
-          type: "keyUp",
-          key: " ",
-          code: "Space",
-          windowsVirtualKeyCode: 32,
-        });
+        if (state.native) {
+          await nodeCommand(tabId, target, "DOM.focus");
+          await send(tabId, "Input.dispatchKeyEvent", {
+            type: "keyDown",
+            key: " ",
+            code: "Space",
+            windowsVirtualKeyCode: 32,
+            text: " ",
+          });
+          await send(tabId, "Input.dispatchKeyEvent", {
+            type: "keyUp",
+            key: " ",
+            code: "Space",
+            windowsVirtualKeyCode: 32,
+          });
+        } else {
+          await onNode(
+            tabId,
+            target,
+            "function(){if(this instanceof HTMLElement)this.click();else this.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true}));}",
+          );
+        }
       }
-      if (
-        (await onNode<boolean>(tabId, selector!, "function(){return !!this.checked}")) !== expected
-      )
+      const after = await onNode<boolean>(
+        tabId,
+        target,
+        state.native
+          ? "function(){return !!this.checked}"
+          : "function(){return this.getAttribute('aria-checked')==='true'}",
+      );
+      if (after !== expected)
         fail("state_mismatch", "control did not reach requested checked state");
       return { success: true, checked: expected };
     }

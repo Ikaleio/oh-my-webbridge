@@ -1029,3 +1029,85 @@ test("frame returns the frameId that scripting.executeScript uses for the iframe
   }
   await failure(tab, "frame", { selector: "body" }, "frame_missing");
 });
+
+test("locators, snapshot, ARIA controls and idle wait handle SPA panels and custom widgets", async (t) => {
+  pages.set(
+    "/spa",
+    [
+      "<!doctype html><title>SPA fixture</title>",
+      '<header><a id="top-link" href="#/net">Network</a></header>',
+      '<section id="collapsed-display" style="display:none"><button id="hidden-5g">5GHz</button><label for="hidden-bw">Bandwidth</label><input id="hidden-bw"></section>',
+      '<section id="collapsed-clip" style="max-height:0;overflow:hidden"><div role="tab" id="clipped-tab">5GHz</div></section>',
+      '<section id="expanded"><div class="wrap"><div class="inner">',
+      '<button id="visible-5g" onclick="globalThis.clicked5g = true">5GHz</button>',
+      '<div role="tab" id="visible-tab" aria-selected="true" onclick="globalThis.clickedTab = true">5GHz</div>',
+      '<label for="visible-bw">Bandwidth</label><input id="visible-bw" value="80">',
+      "<span>Current channel 40</span>",
+      "</div></div></section>",
+      "<button id=\"toggle\" role=\"switch\" aria-checked=\"false\" onclick=\"this.setAttribute('aria-checked', this.getAttribute('aria-checked') === 'true' ? 'false' : 'true')\">Mesh</button>",
+      '<button id="stuck-toggle" role="switch" aria-checked="false">Locked</button>',
+      '<div id="combo" role="combobox" aria-controls="combo-list" aria-expanded="false" onclick="document.getElementById(\'combo-list\').style.display=\'block\';this.setAttribute(\'aria-expanded\',\'true\')">Auto</div>',
+      '<ul id="combo-list" role="listbox" style="display:none">',
+      "<li role=\"option\" data-value=\"80\" onclick=\"document.getElementById('combo').textContent='80 MHz';globalThis.pickedOption='80'\">80 MHz</li>",
+      "<li role=\"option\" data-value=\"160\" onclick=\"document.getElementById('combo').textContent='160 MHz';globalThis.pickedOption='160'\">160 MHz</li>",
+      "</ul>",
+    ].join("\n"),
+  );
+  const tab = await open(t, "/spa");
+
+  // Hidden duplicate matches earlier in DOM order yield to visible ones unless >>nth= overrides.
+  assert.equal(await idOf(tab, "text=5GHz"), "visible-5g");
+  assert.equal(await idOf(tab, "text=5GHz >>nth=0"), "hidden-5g");
+  assert.equal(await idOf(tab, "label=Bandwidth"), "visible-bw");
+  assert.equal(await idOf(tab, 'role=tab[name="5GHz"]'), "visible-tab");
+  assert.equal((await ok(tab, "is", { selector: "text=5GHz", property: "visible" })).value, true);
+  assert.equal((await ok(tab, "wait", { selector: "text=5GHz" })).matched, true);
+  await ok(tab, "click", { selector: "text=5GHz" });
+  assert.equal(await inPage(tab, "globalThis.clicked5g"), true);
+  await ok(tab, "click", { selector: 'role=tab[name="5GHz"]' });
+  assert.equal(await inPage(tab, "globalThis.clickedTab"), true);
+
+  // Scoped snapshot, find, hash updates and pushState keep existing @e references valid.
+  const initialTree = (await ok(tab, "snapshot")).tree;
+  const topLink = refFor(initialTree, 'link "Network"');
+  await ok(tab, "snapshot", { selector: "#expanded", compact: true });
+  const search = await ok(tab, "find", { query: "Mesh" });
+  assert.equal(search.matches.length, 2);
+  await inPage(tab, "location.hash = '#/wlan'; history.pushState({}, '', '/spa#/wlan')");
+  assert.equal((await ok(tab, "get", { selector: topLink })).value, "Network");
+
+  // Compact snapshot collapses nested bare generic wrappers and deduplicates identical StaticText.
+  const compactSub = await ok(tab, "snapshot", { selector: "#expanded", compact: true });
+  assert.doesNotMatch(compactSub.tree, /\bgeneric\b/u);
+  assert.doesNotMatch(compactSub.tree, /StaticText "5GHz"/u);
+  assert.match(compactSub.tree, /StaticText "Current channel 40"/u);
+
+  // ARIA check / uncheck and custom combobox select_option.
+  assert.deepEqual(await ok(tab, "check", { selector: "#toggle" }), {
+    success: true,
+    checked: true,
+  });
+  assert.equal(
+    await inPage(tab, "document.querySelector('#toggle').getAttribute('aria-checked')"),
+    "true",
+  );
+  assert.deepEqual(await ok(tab, "uncheck", { selector: "#toggle" }), {
+    success: true,
+    checked: false,
+  });
+  await failure(tab, "check", { selector: "#stuck-toggle" }, "state_mismatch");
+  assert.deepEqual(await ok(tab, "select_option", { selector: "#combo", value: "80 MHz" }), {
+    success: true,
+    value: "80",
+  });
+  assert.equal(await inPage(tab, "globalThis.pickedOption"), "80");
+
+  // Open listbox options appear in interactive snapshots.
+  const interactive = await ok(tab, "snapshot", { interactive: true });
+  assert.match(interactive.tree, /option "80 MHz"/u);
+
+  // Idle wait stays false during mutations and becomes true once quietMs elapses.
+  assert.equal((await ok(tab, "wait", { idle: 80, handle: "t1" })).matched, false);
+  await inPage(tab, "new Promise((r) => setTimeout(r, 100))");
+  assert.equal((await ok(tab, "wait", { idle: 80, handle: "t1" })).matched, true);
+});

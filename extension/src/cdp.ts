@@ -2,6 +2,7 @@ import { fail, type JsonObject } from "./protocol.js";
 import { locatorExpression } from "./locators.js";
 import {
   forgetFrames,
+  resetScope,
   restoreLost,
   scopeGone,
   scopes,
@@ -258,6 +259,7 @@ export function clearRefs(tabId: number): void {
 // reference, including those from a snapshot of a selected frame: when that
 // frame itself is replaced or removed, frames.ts ends the selection and node()
 // rejects the references of the ended selection.
+const maxRefsPerTab = 8000;
 export function refEvent(
   tabId: number,
   method: string,
@@ -266,12 +268,19 @@ export function refEvent(
 ): void {
   if (method !== "Page.frameNavigated" && method !== "DOM.documentUpdated") return;
   const child = !!sessionId || !!(params.frame as { parentId?: string } | undefined)?.parentId;
-  if (!child) clearRefs(tabId);
+  if (!child) {
+    clearRefs(tabId);
+    if (method === "Page.frameNavigated") resetScope(tabId);
+  }
 }
 export function addRef(tabId: number, backendNodeId: number, key: string, scope?: Scope): void {
   refs.set(key, { tabId, backendNodeId, scope });
   const keys = tabRefs.get(tabId) ?? [];
   keys.push(key);
+  while (keys.length > maxRefsPerTab) {
+    const oldest = keys.shift();
+    if (oldest !== undefined) refs.delete(oldest);
+  }
   tabRefs.set(tabId, keys);
 }
 // A node that went away during a command: the element of an @e reference left
@@ -374,6 +383,38 @@ export async function node(tabId: number, selector: string): Promise<{ backendNo
   if (selector.startsWith("role=")) {
     const nodes = await roleNodes(tabId, selector);
     if (!nodes[0]) fail("element_missing", `no element matches ${selector}`);
+    if (nodes.length > 1 && !/\s*>>\s*nth=-?\d+$/u.test(selector)) {
+      for (const candidate of nodes) {
+        try {
+          const { object } = await elementSend<{ object: Remote }>(
+            tabId,
+            selector,
+            "DOM.resolveNode",
+            { backendNodeId: candidate.backendNodeId },
+          );
+          if (!object.objectId) continue;
+          const objectId = object.objectId;
+          try {
+            const { result } = await elementSend<{ result: Remote }>(
+              tabId,
+              selector,
+              "Runtime.callFunctionOn",
+              {
+                objectId,
+                functionDeclaration:
+                  "function(){const b=this.getBoundingClientRect();if(!b.width||!b.height)return false;const s=getComputedStyle(this);if(s.visibility==='hidden'||s.visibility==='collapse')return false;for(let p=this.parentNode instanceof ShadowRoot?this.parentNode.host:this.parentElement;p;p=p.parentNode instanceof ShadowRoot?p.parentNode.host:p.parentElement){const ps=getComputedStyle(p);if(ps.overflowX==='hidden'||ps.overflowY==='hidden'||ps.overflowX==='clip'||ps.overflowY==='clip'){const pb=p.getBoundingClientRect();if(!pb.width||!pb.height)return false;}}return true;}",
+                returnByValue: true,
+              },
+            );
+            if (result.value === true) return candidate;
+          } finally {
+            await release(tabId, objectId);
+          }
+        } catch {
+          // Skip detached candidates while searching for a visible match.
+        }
+      }
+    }
     return nodes[0];
   }
   const found = await locate(tabId, selector, "[0]");

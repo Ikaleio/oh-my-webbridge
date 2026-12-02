@@ -1,10 +1,12 @@
 import { releaseTabs } from "../release-tabs.js";
 import { releaseLayer } from "../activity.js";
 import { presetConfig, type Preset } from "../filters.js";
+import { snowflake } from "../id.js";
 import {
   batchSteps,
   fail,
   fault,
+  idleWindow,
   nextPoll,
   pause,
   stringArg,
@@ -41,7 +43,7 @@ import {
   selectFrame,
 } from "./inject.js";
 import { createBlank, load, reload, traverse } from "./navigation.js";
-import { forgetNetwork, network } from "./network.js";
+import { forgetNetwork, network, watchNetworkIdle } from "./network.js";
 import { checkGetProperty, checkStorageCommand, type PageArgs, type PageFile } from "./page-api.js";
 import { configurePreset, forgetPreset, presetCurrent, presetStatus } from "./presets.js";
 import { closedTabId } from "./tabs.js";
@@ -252,19 +254,30 @@ async function act(command: Command, budget: Budget): Promise<object> {
   if (reason) unsupported(action, reason);
   if (action === "batch") {
     const steps = batchSteps(args.steps);
+    const s = await getSession(name);
+    const watchTab =
+      steps.some((step) => step.action === "wait" && step.args?.idle !== undefined) &&
+      s.current !== undefined
+        ? s.current
+        : undefined;
+    const batchIdle = watchTab !== undefined ? watchNetworkIdle(watchTab) : undefined;
     // A failed step keeps its code and names its position: the steps before
     // it completed.
     const results: object[] = [];
-    for (const [index, step] of steps.entries()) {
-      try {
-        budget.check();
-        results.push(await execute({ ...command, action: step.action, args: step.args }, budget));
-      } catch (error) {
-        const { code, message } = fault(error as Error);
-        fail(code, `batch step ${index + 1} of ${steps.length} (${step.action}): ${message}`);
+    try {
+      for (const [index, step] of steps.entries()) {
+        try {
+          budget.check();
+          results.push(await execute({ ...command, action: step.action, args: step.args }, budget));
+        } catch (error) {
+          const { code, message } = fault(error as Error);
+          fail(code, `batch step ${index + 1} of ${steps.length} (${step.action}): ${message}`);
+        }
       }
+      return { results };
+    } finally {
+      batchIdle?.stop();
     }
-    return { results };
   }
   const s = await getSession(name);
   budget.check();
@@ -486,11 +499,41 @@ async function act(command: Command, budget: Budget): Promise<object> {
         unsupported("evaluate contextId", "select the frame with the frame action instead");
       return { type: "value", value: await evaluate(tabId, stringArg(args.code, "code")) };
     case "wait": {
-      for (;;) {
-        const matched = await waitCheck(budget, () => waitCondition(tabId, args));
-        if (matched !== undefined && matched !== (args.state === "hidden"))
-          return { success: true };
-        await nextPoll(budget);
+      const quietMs = idleWindow(args.idle);
+      if (quietMs !== undefined && args.state === "hidden")
+        fail("invalid_args", "wait idle does not support state: hidden");
+      if (quietMs === undefined) {
+        for (;;) {
+          const matched = await waitCheck(budget, () => waitCondition(tabId, args));
+          if (matched !== undefined && matched !== (args.state === "hidden"))
+            return { success: true };
+          await nextPoll(budget);
+        }
+      }
+      const netIdle = watchNetworkIdle(tabId);
+      const token = snowflake();
+      try {
+        for (;;) {
+          const settled = await waitCheck(budget, async () => {
+            if (args.expression) {
+              const ok = await waitCondition(tabId, { expression: args.expression });
+              if (!ok) return false;
+            }
+            const net = netIdle.state();
+            if (net.inflight > 0 || Date.now() - net.lastActivity < quietMs) return false;
+            const domOk = await waitCondition(tabId, {
+              ...args,
+              expression: undefined,
+              handle: token,
+            });
+            return domOk === true;
+          });
+          if (settled) return { success: true };
+          await nextPoll(budget);
+        }
+      } finally {
+        await callPage(tabId, "stop_idle", { handle: token }).catch(() => {});
+        netIdle.stop();
       }
     }
     case "keyboard": {

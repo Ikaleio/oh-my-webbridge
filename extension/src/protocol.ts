@@ -68,8 +68,10 @@ export type Args = {
   frameId?: string;
   expression?: string;
   load?: "load" | "domcontentloaded";
+  idle?: boolean | number;
   diff?: boolean;
   interactive?: boolean;
+  compact?: boolean;
   maxDepth?: number;
   steps?: { action: string; args?: Args }[];
   data?: JsonObject;
@@ -105,6 +107,13 @@ export function fault(error: object | string | number | boolean | null | undefin
 export function stringArg(value: string | undefined, name: string): string {
   if (typeof value !== "string" || !value) fail("invalid_args", `${name} is required`);
   return value;
+}
+export function idleWindow(idle: Args["idle"]): number | undefined {
+  if (idle === undefined) return undefined;
+  if (idle === true) return 300;
+  if (typeof idle !== "number" || !Number.isFinite(idle) || idle < 50 || idle > 5000)
+    fail("invalid_args", "idle must be true or 50–5000 ms");
+  return idle;
 }
 const separateBatchActions = [
   "batch",

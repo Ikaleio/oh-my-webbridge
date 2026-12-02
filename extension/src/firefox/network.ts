@@ -26,7 +26,17 @@ type Recording = {
   bodyBytes: number;
   listeners: Listeners;
 };
+type IdleTracker = {
+  inflight: Set<string>;
+  lastActivity: number;
+  refs: number;
+  request: (details: chrome.webRequest.OnBeforeRequestDetails) => undefined;
+  done: (
+    details: chrome.webRequest.OnCompletedDetails | chrome.webRequest.OnErrorOccurredDetails,
+  ) => void;
+};
 const recordings = new Map<number, Recording>();
+const idleTrackers = new Map<number, IdleTracker>();
 const ENTRY_LIMIT = 500;
 const BODY_LIMIT = 1 << 20;
 const TOTAL_BODY_LIMIT = 8 << 20;
@@ -156,6 +166,13 @@ function start(tabId: number): Recording {
   return r;
 }
 export function forgetNetwork(tabId: number): void {
+  const idle = idleTrackers.get(tabId);
+  if (idle) {
+    chrome.webRequest.onBeforeRequest.removeListener(idle.request);
+    chrome.webRequest.onCompleted.removeListener(idle.done);
+    chrome.webRequest.onErrorOccurred.removeListener(idle.done);
+    idleTrackers.delete(tabId);
+  }
   const r = recordings.get(tabId);
   if (!r) return;
   chrome.webRequest.onBeforeRequest.removeListener(r.listeners.request);
@@ -163,6 +180,52 @@ export function forgetNetwork(tabId: number): void {
   chrome.webRequest.onCompleted.removeListener(r.listeners.completed);
   chrome.webRequest.onErrorOccurred.removeListener(r.listeners.failed);
   recordings.delete(tabId);
+}
+export function watchNetworkIdle(tabId: number): {
+  state: () => { inflight: number; lastActivity: number };
+  stop: () => void;
+} {
+  let tracker = idleTrackers.get(tabId);
+  if (!tracker) {
+    const inflight = new Set<string>();
+    const created: IdleTracker = {
+      inflight,
+      lastActivity: Date.now(),
+      refs: 0,
+      request: (details) => {
+        if (details.type !== "websocket") {
+          inflight.add(details.requestId);
+          created.lastActivity = Date.now();
+        }
+        return undefined;
+      },
+      done: (details) => {
+        if (inflight.delete(details.requestId)) created.lastActivity = Date.now();
+      },
+    };
+    const filter = { urls: ["<all_urls>"], tabId };
+    chrome.webRequest.onBeforeRequest.addListener(created.request, filter);
+    chrome.webRequest.onCompleted.addListener(created.done, filter);
+    chrome.webRequest.onErrorOccurred.addListener(created.done, filter);
+    idleTrackers.set(tabId, created);
+    tracker = created;
+  }
+  tracker.refs++;
+  let stopped = false;
+  return {
+    state: () => ({ inflight: tracker.inflight.size, lastActivity: tracker.lastActivity }),
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      tracker.refs--;
+      if (tracker.refs <= 0 && idleTrackers.get(tabId) === tracker) {
+        chrome.webRequest.onBeforeRequest.removeListener(tracker.request);
+        chrome.webRequest.onCompleted.removeListener(tracker.done);
+        chrome.webRequest.onErrorOccurred.removeListener(tracker.done);
+        idleTrackers.delete(tabId);
+      }
+    },
+  };
 }
 export function network(tabId: number, cmd = "list", filter?: string, requestId?: string): object {
   if (cmd === "start") {

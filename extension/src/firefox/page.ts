@@ -8,7 +8,7 @@
 import { snowflake } from "../id.js";
 import { readChunk, readRange } from "../page-read.js";
 import { resolveElements } from "../locators.js";
-import { fail, fault, stringArg, type Json } from "../protocol.js";
+import { fail, fault, idleWindow, stringArg, type Json } from "../protocol.js";
 import {
   checkGetProperty,
   checkStorageCommand,
@@ -21,16 +21,21 @@ const interactiveRoles = new Set([
   "button",
   "link",
   "textbox",
+  "searchbox",
   "combobox",
   "checkbox",
   "radio",
   "slider",
   "spinbutton",
   "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
   "tab",
   "switch",
+  "treeitem",
 ]);
 const maxLines = 4000;
+const maxStoredRefs = 8000;
 const maxBytes = 192_000;
 const maxText = 1000;
 // Elements that never render content.
@@ -260,10 +265,21 @@ let generation = "";
 let refs = new Map<string, Node>();
 let hovered: Element | undefined;
 let owner: string | undefined;
+const idleObservers = new Map<string, { at: number; observer: MutationObserver }>();
 
+function stopIdle(key?: string): void {
+  if (key !== undefined) {
+    idleObservers.get(key)?.observer.disconnect();
+    idleObservers.delete(key);
+    return;
+  }
+  for (const item of idleObservers.values()) item.observer.disconnect();
+  idleObservers.clear();
+}
 function clearRefs(): void {
   generation = "";
   refs = new Map();
+  stopIdle();
 }
 function messageOf(error: unknown): string {
   return error instanceof Error || error instanceof DOMException ? error.message : String(error);
@@ -311,6 +327,25 @@ function focusable(element: Element): element is HTMLElement | SVGElement {
 }
 function visible(element: Element): boolean {
   return !!element.getClientRects().length && getComputedStyle(element).visibility !== "hidden";
+}
+function unclippedVisible(element: Element): boolean {
+  const box = element.getBoundingClientRect();
+  if (!box.width || !box.height) return false;
+  const style = getComputedStyle(element);
+  if (style.visibility === "hidden" || style.visibility === "collapse") return false;
+  for (let parent = composedParent(element); parent; parent = composedParent(parent)) {
+    const ps = getComputedStyle(parent);
+    if (
+      ps.overflowX === "hidden" ||
+      ps.overflowY === "hidden" ||
+      ps.overflowX === "clip" ||
+      ps.overflowY === "clip"
+    ) {
+      const pb = parent.getBoundingClientRect();
+      if (!pb.width || !pb.height) return false;
+    }
+  }
+  return true;
 }
 function deepActive(): Element | null {
   let active = document.activeElement;
@@ -499,6 +534,7 @@ function walkTree(
   maxDepth: number,
   visit: (entry: Entry, depth: number) => boolean,
   root?: Node,
+  compact = false,
 ): void {
   // Follow the selected node's composed ancestors through the same visibility
   // and child filters as a full snapshot. Siblings need no traversal.
@@ -510,10 +546,12 @@ function walkTree(
     if (node) path.add(node);
   }
   let stopped = false;
-  const step = (node: Node, depth: number, shown: boolean): void => {
+  const step = (node: Node, depth: number, shown: boolean, parentName = ""): void => {
     if (stopped || depth > maxDepth) return;
     if (node instanceof Text) {
-      if (shown && node.data.trim()) stopped = !visit({ node, role: "StaticText" }, depth);
+      const trimmed = collapse(node.data);
+      if (shown && trimmed && !(compact && parentName && trimmed === parentName))
+        stopped = !visit({ node, role: "StaticText" }, depth);
       return;
     }
     if (!(node instanceof Element)) return;
@@ -526,9 +564,20 @@ function walkTree(
     const ancestor = path.has(node);
     const role = ancestor ? undefined : roleOf(node);
     let next = depth;
+    let nextParent = parentName;
     if (nodeShown && role && !(style.display === "contents" && role === "generic")) {
-      stopped = !visit({ node, role }, depth);
-      next = depth + 1;
+      const name = accessibleName(node, role);
+      const collapsedWrapper =
+        compact &&
+        role === "generic" &&
+        !name &&
+        valueOf(node, role) === undefined &&
+        !propsOf(node, role);
+      if (!collapsedWrapper) {
+        stopped = !visit({ node, role }, depth);
+        next = depth + 1;
+        nextParent = name;
+      }
     }
     if (leaves.has(tag)) return;
     // A closed details element renders only its summary.
@@ -539,7 +588,7 @@ function walkTree(
             .slice(0, 1)
         : flatChildren(node);
     for (const child of children)
-      if (!ancestor || child === root || path.has(child)) step(child, next, nodeShown);
+      if (!ancestor || child === root || path.has(child)) step(child, next, nodeShown, nextParent);
   };
   if (root) {
     if (root === document.documentElement || path.has(document.documentElement))
@@ -751,10 +800,10 @@ function propsOf(element: Element, role: string): string {
 }
 
 // Same line format, reference numbering and limits as extension/src/snapshot.ts.
-function snapshot(args: PageArgs): { tree: string; truncated: boolean } {
+function snapshot(args: PageArgs, keepRefs = false): { tree: string; truncated: boolean } {
   const root = args.selector ? located(args.selector)[0] : undefined;
   if (args.selector && !root) fail("element_missing", "snapshot root not found");
-  clearRefs();
+  if (!args.selector && !keepRefs) clearRefs();
   generation = snowflake();
   const lines: string[] = [];
   let size = 0;
@@ -762,13 +811,20 @@ function snapshot(args: PageArgs): { tree: string; truncated: boolean } {
   walkTree(
     Math.min(64, args.maxDepth ?? 64),
     (entry, depth) => {
-      if (args.interactive && !interactiveRoles.has(entry.role)) return true;
+      const isInteractive =
+        interactiveRoles.has(entry.role) ||
+        (entry.role === "option" && !(entry.node instanceof HTMLOptionElement));
+      if (args.interactive && !isInteractive) return true;
       if (lines.length >= maxLines || size >= maxBytes) {
         truncated = true;
         return false;
       }
       const ref = "@e" + generation + "." + String(lines.length);
       refs.set(ref, entry.node);
+      while (refs.size > maxStoredRefs) {
+        const oldest = refs.keys().next().value;
+        if (oldest !== undefined) refs.delete(oldest);
+      }
       const element =
         entry.node instanceof Element && entry.role !== "RootWebArea" ? entry.node : undefined;
       const name = nameOf(entry);
@@ -787,12 +843,13 @@ function snapshot(args: PageArgs): { tree: string; truncated: boolean } {
       return true;
     },
     root,
+    Boolean(args.compact),
   );
   return { tree: lines.join("\n"), truncated };
 }
 function find(args: PageArgs): Json {
   const query = stringArg(args.query, "query").toLocaleLowerCase();
-  const snap = snapshot(args);
+  const snap = snapshot(args, true);
   return {
     matches: snap.tree
       .split("\n")
@@ -829,9 +886,18 @@ function roleNodes(selector: string): Node[] {
       matches.push(entry.node);
     return true;
   });
-  if (nth === undefined) return matches;
-  const selected = matches.at(Number(nth));
-  return selected ? [selected] : [];
+  if (nth !== undefined) {
+    const selected = matches.at(Number(nth));
+    return selected ? [selected] : [];
+  }
+  if (matches.length > 1) {
+    const shown = matches.filter((node) => unclippedVisible(elementOf(node)));
+    if (shown.length && shown.length < matches.length) {
+      const preferred = new Set(shown);
+      return [...shown, ...matches.filter((node) => !preferred.has(node))];
+    }
+  }
+  return matches;
 }
 function located(selector: string): Node[] {
   if (selector.startsWith("@e")) return [refNode(selector)];
@@ -949,17 +1015,32 @@ function focusOn(element: Element): void {
 }
 function check(args: PageArgs, expected: boolean): Json {
   const element = elementAt(stringArg(args.selector, "selector"));
-  if (
-    !(element instanceof HTMLInputElement) ||
-    !["checkbox", "radio"].includes(element.type) ||
-    (!expected && element.type === "radio")
-  )
-    fail("invalid_args", "expected checkbox (radio supports check only)");
-  if (element.checked !== expected) {
-    element.focus();
-    element.click();
+  if (element instanceof HTMLInputElement && ["checkbox", "radio"].includes(element.type)) {
+    if (!expected && element.type === "radio")
+      fail("invalid_args", "expected checkbox or switch (radio supports check only)");
+    if (element.checked !== expected) {
+      element.focus();
+      element.click();
+    }
+    if (element.checked !== expected)
+      fail("state_mismatch", "control did not reach requested checked state");
+    return { success: true, checked: expected };
   }
-  if (element.checked !== expected)
+  const role = (element.getAttribute("role") ?? "").trim().toLowerCase().split(/\s+/u)[0] ?? "";
+  const isRadio = role === "radio" || role === "menuitemradio";
+  if (
+    !["checkbox", "switch", "menuitemcheckbox", "radio", "menuitemradio"].includes(role) ||
+    (!expected && isRadio)
+  )
+    fail("invalid_args", "expected checkbox or switch (radio supports check only)");
+  if ((element.getAttribute("aria-checked") === "true") !== expected) {
+    if (element instanceof HTMLElement) element.click();
+    else
+      element.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }),
+      );
+  }
+  if ((element.getAttribute("aria-checked") === "true") !== expected)
     fail("state_mismatch", "control did not reach requested checked state");
   return { success: true, checked: expected };
 }
@@ -967,13 +1048,60 @@ function selectOption(args: PageArgs): Json {
   const selector = stringArg(args.selector, "selector");
   const value = stringArg(args.value, "value");
   const element = elementAt(selector);
-  if (!(element instanceof HTMLSelectElement)) fail("element_action_failed", "expected select");
-  const option = Array.from(element.options).find((o) => o.value === value || o.text === value);
-  if (!option) fail("element_action_failed", "option not found");
-  element.value = option.value;
-  element.dispatchEvent(new Event("input", { bubbles: true }));
-  element.dispatchEvent(new Event("change", { bubbles: true }));
-  return { success: true, value: element.value };
+  if (element instanceof HTMLSelectElement) {
+    const option = Array.from(element.options).find((o) => o.value === value || o.text === value);
+    if (!option) fail("element_action_failed", "option not found");
+    element.value = option.value;
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+    return { success: true, value: element.value };
+  }
+  const role = (element.getAttribute("role") ?? "").trim().toLowerCase().split(/\s+/u)[0] ?? "";
+  if (role !== "combobox") fail("element_action_failed", "expected select");
+  const options = (): Element[] => {
+    const ids =
+      `${element.getAttribute("aria-controls") ?? ""} ${element.getAttribute("aria-owns") ?? ""}`
+        .trim()
+        .split(/\s+/u)
+        .filter(Boolean);
+    const rootNode = element.getRootNode();
+    const doc = rootNode instanceof ShadowRoot ? rootNode : document;
+    const scoped = ids
+      .flatMap((id) => {
+        const box = doc.getElementById(id) ?? document.getElementById(id);
+        return box ? Array.from(box.querySelectorAll('[role="option"]')) : [];
+      })
+      .filter(unclippedVisible);
+    return scoped.length
+      ? scoped
+      : Array.from(document.querySelectorAll('[role="option"]')).filter(unclippedVisible);
+  };
+  let list = options();
+  if (!list.length) {
+    if (element instanceof HTMLElement) element.click();
+    else
+      element.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }),
+      );
+    list = options();
+  }
+  const match = list.find(
+    (o) =>
+      o.getAttribute("data-value") === value ||
+      o.getAttribute("value") === value ||
+      collapse(o.textContent ?? "") === value,
+  );
+  if (!match) fail("element_action_failed", "option not found");
+  const picked =
+    match.getAttribute("data-value") ??
+    match.getAttribute("value") ??
+    collapse(match.textContent ?? "");
+  if (match instanceof HTMLElement) match.click();
+  else
+    match.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }),
+    );
+  return { success: true, value: picked };
 }
 function storage(args: PageArgs): Json {
   const cmd = args.cmd ?? "list";
@@ -1356,7 +1484,13 @@ function upload(args: PageArgs): Json {
 }
 // One check of a wait condition; the background repeats it until the deadline.
 function wait(args: PageArgs): Json {
-  let matched: boolean;
+  const quietMs = idleWindow(args.idle);
+  if (quietMs !== undefined && args.state === "hidden")
+    fail("invalid_args", "wait idle does not support state: hidden");
+  const hasOther = Boolean(args.selector || args.load || args.text || args.url);
+  if (!hasOther && quietMs === undefined)
+    fail("invalid_args", "wait requires selector, expression, load, text, url or idle");
+  let matched = true;
   if (args.selector) {
     const node = located(args.selector)[0];
     matched = node !== undefined && visible(elementOf(node));
@@ -1374,7 +1508,34 @@ function wait(args: PageArgs): Json {
         .join(".*") +
       "$";
     matched = new RegExp(pattern, "u").test(location.href);
-  } else fail("invalid_args", "wait requires selector, expression, load, text or url");
+  }
+  if (quietMs !== undefined) {
+    const key = args.handle ?? "default";
+    let entry = idleObservers.get(key);
+    if (!entry) {
+      const created = {
+        at: performance.now(),
+        observer: new MutationObserver(() => {
+          created.at = performance.now();
+        }),
+      };
+      if (document.documentElement) {
+        created.observer.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          characterData: true,
+        });
+      }
+      idleObservers.set(key, created);
+      entry = created;
+    }
+    const baseOk = hasOther ? matched !== (args.state === "hidden") : true;
+    const settled =
+      baseOk && document.readyState === "complete" && performance.now() - entry.at >= quietMs;
+    if (settled) stopIdle(key);
+    return { matched: settled };
+  }
   return { matched };
 }
 // Document coordinates in CSS pixels for tabs.captureTab.
@@ -1476,6 +1637,9 @@ function run(op: string, args: PageArgs): Json {
     case "clear_refs":
       clearRefs();
       return { cleared: true };
+    case "stop_idle":
+      stopIdle(args.handle);
+      return { stopped: true };
   }
   fail("invalid_args", "unknown page operation: " + op);
 }
