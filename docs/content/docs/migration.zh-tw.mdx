@@ -15,7 +15,7 @@ oh-my-webbridge 的每個指令都指定一個工作階段、一個動作，以�
 ## 所有工具共通的變更 [#changes-for-every-tool]
 
 - **工作階段。** 每項任務使用一個工作階段名稱，例如 `checkout`。第一個指令會開啟工作階段，它的分頁在背景開啟，並放進同一個分頁群組。任務結束時送出 `close_session`。所有工作階段都使用你的瀏覽器設定檔與其中的 cookie。
-- **參照。** 參照的格式為 `@e<generation>.<index>`，來自該分頁最新一次的 `snapshot`。以 `@e` 開頭、來自其他工具或較舊快照的參照會以 `stale_ref` 失敗。不帶 `@` 的參照（例如 `e12`）會被當成 CSS 選擇器。導覽之後請重新取得快照。
+- **參照。** 使用目前文件的快照所回傳的 `@e<generation>.<index>`。單獨的 `e12` 會被當成 CSS 選擇器。文件被取代後，請重新取得快照。詳見[參照的存續期間](./reference/actions.mdx#reference-lifetime)。
 - **定位器。** `selector` 參數接受 CSS 與文字定位器，Playwright 定位器可以對應到這些形式。`role=` 完全比對名稱，而 `getByRole` 在未設定 `exact: true` 時比對子字串。串接的定位器與 `.filter()` 沒有對應形式。請見[選擇器](./reference/actions.mdx#selectors)。
 
 | Playwright 定位器                                      | oh-my-webbridge 選擇器       |

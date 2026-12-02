@@ -69,11 +69,11 @@ A session holds at most 32 tabs across task and borrowed ones.
 
 `read_page` accepts a UTF-16 `offset` and a `pageSize` from 2 to 192000 code units (default 192000). Continue with the returned `nextOffset` until `complete` is true and `nextOffset` is null. Returned boundaries preserve surrogate pairs. Each call reads the current document in the selected frame. Edits can shift offsets; after navigation or frame replacement, restart at zero for the new page. An offset inside a surrogate pair starts at the beginning of that pair.
 
-Pass a `selector` to `snapshot` for the accessibility subtree rooted at a matching element. You can pass a reference from the previous snapshot. The scoped snapshot issues fresh references and has the same limits and lifetime as a full snapshot.
+Pass `selector` to `snapshot` to read the subtree rooted at a matching element, including one named by an `@e` reference. Set `compact: true` to collapse unnamed wrappers and omit repeated text. Set `interactive: true` to list controls, including ARIA options, switches and tree items.
 
 | Action          | Arguments                                               | Notes                                                                                                                                                                    |
 | --------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `snapshot`      | `interactive`, `maxDepth`, `selector`                   | Accessibility tree with `@e` references, plus `url`, `title`, `truncated`. Depth is capped at 64. Output stops at 4000 nodes or 192000 characters.                       |
+| `snapshot`      | `interactive`, `compact`, `maxDepth`, `selector`        | Accessibility tree with `@e` references, plus `url`, `title`, `truncated`. Depth is capped at 64. Output stops at 4000 nodes or 192000 characters.                       |
 | `find`          | `query`, snapshot fields                                | Case-insensitive search over snapshot lines. At most 100 matches.                                                                                                        |
 | `read_page`     | `offset`, `pageSize`                                    | Returns `url`, `title`, a `text` chunk of `document.body.innerText`, `complete` and `nextOffset`.                                                                        |
 | `evaluate`      | `code`, `contextId`                                     | Runs an expression and returns `{ type: "value", value }`. Use an async IIFE for `await`.                                                                                |
@@ -84,20 +84,20 @@ Pass a `selector` to `snapshot` for the accessibility subtree rooted at a matchi
 
 ## Input
 
-| Action                             | Arguments                                                          | Notes                                                                                                                                                                         |
-| ---------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `click`, `dblclick`, `mouse_click` | `selector` or `x` and `y`, `button`                                | Dispatches mouse events at the element center.                                                                                                                                |
-| `hover`                            | `selector`                                                         | Moves the pointer to the element.                                                                                                                                             |
-| `fill`                             | `selector`, `value`                                                | Replaces the content of an input, textarea or contenteditable element. An empty `value` clears it.                                                                            |
-| `key_type`                         | `text`, `selector`                                                 | Inserts text at the focused element, or focuses `selector` first.                                                                                                             |
-| `send_keys`                        | `keys`                                                             | One key or a chord such as `Control+A` or `Meta+A`. Named keys include `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, arrows, `Home`, `End`, `PageUp`, `PageDown`, `Space`. |
-| `keyboard`                         | `cmd`: `down`, `up`, `insertText`; `key`, `text`                   | Lower-level key control for held modifiers.                                                                                                                                   |
-| `mouse`                            | `cmd`: `move`, `down`, `up`, `wheel`; `x`, `y`, `button`, `amount` | Raw pointer control.                                                                                                                                                          |
-| `scroll`                           | `selector`, or `direction`, `amount`, `x`, `y`                     | With a selector, scrolls it to the middle. Otherwise wheels by `amount` (0 to 100000, default 600) in `up`, `down`, `left` or `right`.                                        |
-| `select_option`                    | `selector`, `value`                                                | Matches an option by value or by visible text, then fires `input` and `change`.                                                                                               |
-| `drag`                             | `from`, `to`                                                       | Presses at `from`, moves in ten steps and releases at `to`.                                                                                                                   |
-| `focus`, `check`, `uncheck`        | `selector`                                                         | `check` and `uncheck` read the current state first and verify the result; repeating them does not toggle. Radios support `check` only.                                        |
-| `dialog`                           | `accept`, `promptText`                                             | Answers the pending dialog. `accept` defaults to `false`.                                                                                                                     |
+| Action                             | Arguments                                                          | Notes                                                                                                                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `click`, `dblclick`, `mouse_click` | `selector` or `x` and `y`, `button`                                | Dispatches mouse events at the element center.                                                                                                                                 |
+| `hover`                            | `selector`                                                         | Moves the pointer to the element.                                                                                                                                              |
+| `fill`                             | `selector`, `value`                                                | Replaces the content of an input, textarea or contenteditable element. An empty `value` clears it.                                                                             |
+| `key_type`                         | `text`, `selector`                                                 | Inserts text at the focused element, or focuses `selector` first.                                                                                                              |
+| `send_keys`                        | `keys`                                                             | One key or a chord such as `Control+A` or `Meta+A`. Named keys include `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, arrows, `Home`, `End`, `PageUp`, `PageDown`, `Space`.  |
+| `keyboard`                         | `cmd`: `down`, `up`, `insertText`; `key`, `text`                   | Lower-level key control for held modifiers.                                                                                                                                    |
+| `mouse`                            | `cmd`: `move`, `down`, `up`, `wheel`; `x`, `y`, `button`, `amount` | Raw pointer control.                                                                                                                                                           |
+| `scroll`                           | `selector`, or `direction`, `amount`, `x`, `y`                     | With a selector, scrolls it to the middle. Otherwise wheels by `amount` (0 to 100000, default 600) in `up`, `down`, `left` or `right`.                                         |
+| `select_option`                    | `selector`, `value`                                                | Matches a native option by value or visible text and fires `input` and `change`. On an ARIA combobox, clicks a visible `role="option"` matching `data-value`, `value` or text. |
+| `drag`                             | `from`, `to`                                                       | Presses at `from`, moves in ten steps and releases at `to`.                                                                                                                    |
+| `focus`, `check`, `uncheck`        | `selector`                                                         | `check` and `uncheck` verify the resulting state of native controls and ARIA checkboxes, switches and checkable menu items. Radios support `check` only.                       |
+| `dialog`                           | `accept`, `promptText`                                             | Answers the pending dialog. `accept` defaults to `false`.                                                                                                                      |
 
 ## Waiting
 
@@ -105,12 +105,14 @@ Pass a `selector` to `snapshot` for the accessibility subtree rooted at a matchi
 
 | Field        | Meaning                                                                                                     |
 | ------------ | ----------------------------------------------------------------------------------------------------------- |
-| `selector`   | The first match exists, has a box and is not `visibility: hidden`.                                          |
+| `selector`   | A matching element is visible. Append ` >>nth=N` to check a specific match.                                 |
 | `text`       | `document.body.innerText` contains the string.                                                              |
 | `url`        | The current URL matches. `*` matches any run of characters.                                                 |
 | `expression` | The JavaScript expression is truthy.                                                                        |
 | `load`       | `load` waits for `readyState === "complete"`; `domcontentloaded` waits for the document to leave `loading`. |
 | `state`      | `visible` (default) or `hidden`, which inverts the condition.                                               |
+
+For an asynchronously rendered panel, `wait {"idle":true}` waits for a complete document and a quiet period in both observed network activity and DOM mutations. The default quiet period is 300 ms. Pass `idle` as a number from 50 to 5000 to choose another duration. You can combine `idle` with a visible selector, text, URL, expression or load condition. When the final content is known, wait for that content directly.
 
 ## Frames
 
@@ -119,9 +121,9 @@ Pass a `selector` to `snapshot` for the accessibility subtree rooted at a matchi
 | `frame {"cmd": "list"}`                                                     | Lists frames, including cross-process child frames. Entries contain `id` and `url`. Chrome can include `name`. Firefox includes `parentId` for child frames. |
 | `frame {"selector": "iframe#panel"}`                                        | Selects the document inside the matching iframe element.                                                                                                     |
 | `frame {"frameId": "..."}`, `frame {"name": "..."}`, `frame {"url": "..."}` | Selects by id, name or exact URL.                                                                                                                            |
-| `frame {"cmd": "main"}`                                                     | Returns to the main frame and drops the frame's references.                                                                                                  |
+| `frame {"cmd": "main"}`                                                     | Returns to the main document.                                                                                                                                |
 
-While a frame is selected, page actions run in it. Selecting a frame drops the previous references and requires a new snapshot.
+Page actions use the selected frame. Use each `@e` reference in the frame that issued it. Switching back lets you reuse its live references. If a route change replaces a frame and `frame_unavailable` is returned, run `frame {"cmd":"list"}` again, select the replacement, and take a snapshot.
 
 A selection ends when its frame navigates or is removed, or, in Chrome, when the tab's debugger session ends, for example after the user cancels Chrome's debugging bar or the extension's worker restarts. The next action that would run in the frame fails once with `frame_unavailable`; later actions use the main frame.
 
@@ -192,7 +194,7 @@ Every action that takes `selector` accepts these forms.
 | Form                             | Example                              | Matching                                                                                        |
 | -------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | CSS                              | `button[type=submit]`, `css=.card a` | Selector query. Also searches open shadow roots.                                                |
-| `@e` reference                   | `@e<generation>.<index>`             | A node from the latest `snapshot`.                                                              |
+| `@e` reference                   | `@e<generation>.<index>`             | A node from a snapshot of the selected document.                                                |
 | `role=`                          | `role=button[name="Submit"]`         | Accessibility role and optional name. The name is a JSON string and matches exactly.            |
 | `text=`                          | `text=Sign in`, `text="Sign in"`     | Rendered text. Unquoted values match a case-insensitive substring; quoted values match exactly. |
 | `label=`                         | `label=Email`                        | The associated label text or `aria-label`.                                                      |
@@ -200,11 +202,11 @@ Every action that takes `selector` accepts these forms.
 | `testid=`                        | `testid=search`                      | The `data-testid` attribute.                                                                    |
 | `xpath=`                         | `xpath=//table//a`                   | XPath in the current document only. Shadow roots are not traversed.                             |
 
-Append ` >>nth=0` to take the first match or ` >>nth=-1` to take the last. Text, CSS and attribute locators traverse open shadow roots. Closed shadow roots stay invisible to them.
+When several elements match, actions prefer a visible match. Append ` >>nth=0` to take the first match in the original order or ` >>nth=-1` for the last. Text, CSS and attribute locators traverse open shadow roots.
 
 ## Reference lifetime
 
-`@e` references belong to one document generation. Each snapshot numbers its references under a new generation, a Snowflake ID in base 36. In Chrome, a new snapshot, a frame selection, a new main document (navigation or reload) or a change of the tab's URL invalidates them. A snapshot taken inside a selected frame also expires when that frame navigates, reloads, is removed, or the selection ends. Other iframes loading or navigating leave it valid. In Firefox, references live in the document that produced them; see [Firefox](../firefox.mdx).
+Each snapshot gives its references a new generation ID. `find`, scoped snapshots and same-document URL changes preserve live references. A full snapshot replaces the previous references for that document. Removing an element or replacing its document expires its references. If a reference returns `stale_ref`, take another snapshot of the intended frame.
 
 ## Errors
 

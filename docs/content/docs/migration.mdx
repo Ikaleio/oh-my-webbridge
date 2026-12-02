@@ -15,7 +15,7 @@ Every oh-my-webbridge command names a session, an action and a JSON object of ar
 ## Changes for every tool
 
 - **Sessions.** Use one session name for each task, for example `checkout`. The first command opens the session. Its tabs open in the background, in one tab group. End the task with `close_session`. All sessions use your browser profile and its cookies.
-- **References.** A reference has the form `@e<generation>.<index>` and comes from the latest `snapshot` of the tab. A reference that starts with `@e` and comes from another tool or an older snapshot fails with `stale_ref`. A reference without `@`, such as `e12`, is read as a CSS selector. Take a new snapshot after a navigation.
+- **References.** Use the `@e<generation>.<index>` returned by a snapshot of the document you are working in. A bare `e12` is a CSS selector. After a document is replaced, take a fresh snapshot. See [Reference lifetime](./reference/actions.mdx#reference-lifetime).
 - **Locators.** The `selector` argument accepts CSS and text locators. Playwright locators map to these forms. `role=` matches the name exactly, while `getByRole` matches a substring unless `exact: true` is set. Chained locators and `.filter()` have no counterpart. See [Selectors](./reference/actions.mdx#selectors).
 
 | Playwright locator                                     | oh-my-webbridge selector     |
