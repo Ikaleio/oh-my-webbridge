@@ -173,6 +173,9 @@ export function forgetNetwork(tabId: number): void {
     chrome.webRequest.onErrorOccurred.removeListener(idle.done);
     idleTrackers.delete(tabId);
   }
+  stopRecording(tabId);
+}
+function stopRecording(tabId: number): void {
   const r = recordings.get(tabId);
   if (!r) return;
   chrome.webRequest.onBeforeRequest.removeListener(r.listeners.request);
@@ -229,12 +232,12 @@ export function watchNetworkIdle(tabId: number): {
 }
 export function network(tabId: number, cmd = "list", filter?: string, requestId?: string): object {
   if (cmd === "start") {
-    forgetNetwork(tabId);
+    stopRecording(tabId);
     recordings.set(tabId, start(tabId));
     return { recording: true, capacity: ENTRY_LIMIT };
   }
   if (cmd === "stop") {
-    forgetNetwork(tabId);
+    stopRecording(tabId);
     return { recording: false };
   }
   const r = recordings.get(tabId);

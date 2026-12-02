@@ -127,8 +127,10 @@ export async function network(
     // Without a recording, Network.disable goes to the selected frame's session.
     const { sessionId } = recordings.get(tabId) ?? { sessionId: selectedScope(tabId)?.sessionId };
     // Forgotten first: a recording whose frame went away still ends.
-    forget(tabId);
-    await sendRoot(tabId, "Network.disable", {}, sessionId);
+    recordings.delete(tabId);
+    const idle = idleTrackers.get(tabId);
+    if (!idle || idle.sessionId !== sessionId)
+      await sendRoot(tabId, "Network.disable", {}, sessionId);
     return { recording: false };
   }
   const recording = recordings.get(tabId);

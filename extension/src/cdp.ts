@@ -424,8 +424,8 @@ export async function node(tabId: number, selector: string): Promise<{ backendNo
           } finally {
             await release(tabId, objectId);
           }
-        } catch {
-          // Skip detached candidates while searching for a visible match.
+        } catch (error) {
+          if ((error as { code?: string })?.code !== "element_missing") throw error;
         }
       }
     }

@@ -2287,11 +2287,13 @@ test("Chrome wait idle waits for in-flight network requests and DOM mutations st
   const startedAt = Date.now();
   const out = await f.run("task", "batch", {
     steps: [
+      { action: "network", args: { cmd: "start" } },
       { action: "evaluate", args: { code: "fetch('/api/devices')" } },
+      { action: "network", args: { cmd: "stop" } },
       { action: "wait", args: { idle: 60 } },
     ],
   });
-  assert.equal(out.results.length, 2);
+  assert.equal(out.results.length, 4);
   assert.ok(Date.now() - startedAt >= 100);
   assert.equal(cleaned, true);
 });

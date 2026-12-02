@@ -1141,11 +1141,13 @@ test("Firefox wait idle tracks in-flight webRequest calls across batch steps and
   const startedAt = Date.now();
   const batchRes = await f.run("batch", {
     steps: [
+      { action: "network", args: { cmd: "start" } },
       { action: "get", args: { property: "title" } },
+      { action: "network", args: { cmd: "stop" } },
       { action: "wait", args: { idle: 60 } },
     ],
   });
-  assert.equal(batchRes.results.length, 2);
+  assert.equal(batchRes.results.length, 4);
   assert.ok(Date.now() - startedAt >= 100);
   assert.equal(stoppedHandles, 1);
 });
