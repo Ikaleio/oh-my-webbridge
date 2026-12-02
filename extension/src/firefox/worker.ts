@@ -35,7 +35,7 @@ async function hello(): Promise<Hello> {
     browser: "firefox",
     browserVersion: info.version,
     sessions,
-    adblock: Boolean(prefs.adblock),
+    ...(prefs.adblock ? { adblock: true } : {}),
     ...(filtersSha256 ? { filtersSha256 } : {}),
   };
 }

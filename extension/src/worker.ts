@@ -56,7 +56,7 @@ async function hello(): Promise<Hello> {
     browser: "chrome",
     ...(browserVersion ? { browserVersion } : {}),
     sessions,
-    adblock: Boolean(prefs.adblock),
+    ...(prefs.adblock ? { adblock: true } : {}),
     ...(filtersSha256 ? { filtersSha256 } : {}),
   };
 }
