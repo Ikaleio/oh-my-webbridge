@@ -52,6 +52,20 @@ async function saveMarked(tabIds: Set<number>): Promise<void> {
   if (changed) await chrome.storage.session.set({ actionTabs: [...tabIds] });
 }
 
+const isTransientSW = (error: unknown): boolean =>
+  ((error as { message?: string })?.message ?? String(error)).includes("No SW");
+
+async function retryOnNoSW(action: () => Promise<void>): Promise<void> {
+  try {
+    await action();
+  } catch (error) {
+    if (!isTransientSW(error)) throw error;
+    // Chrome MV3 throws "No SW" transiently while a service worker starts or tears down.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await action();
+  }
+}
+
 async function update(): Promise<void> {
   const [connection, controls, preferences, saved] = await Promise.all([
     readConnection(),
@@ -60,8 +74,10 @@ async function update(): Promise<void> {
     readMarked(),
   ]);
   setLanguage(preferences.language);
-  await chrome.action.setIcon({ path: icon(variant(connection, undefined)) });
-  await chrome.action.setTitle({ title: title(connection, undefined) });
+  await retryOnNoSW(async () => {
+    await chrome.action.setIcon({ path: icon(variant(connection, undefined)) });
+    await chrome.action.setTitle({ title: title(connection, undefined) });
+  });
   const tabIds = new Set([...saved, ...Object.keys(controls).map(Number)]);
   const next = new Set<number>();
   for (const tabId of tabIds) {
@@ -91,7 +107,8 @@ function run(task: () => Promise<void>): void {
     try {
       await task();
     } catch (error) {
-      console.error("update toolbar icon", (error as Error).message);
+      if (isTransientSW(error)) console.warn("update toolbar icon", (error as Error).message);
+      else console.error("update toolbar icon", (error as Error).message);
     }
   })();
 }
@@ -106,6 +123,8 @@ export function startIndicator(): void {
     if (change.status === "loading" && marked.has(tabId)) run(update);
   });
   chrome.tabs.onRemoved.addListener((tabId) => run(() => forget(tabId)));
-  void chrome.action.setBadgeText({ text: "" });
+  void Promise.resolve(chrome.action.setBadgeText({ text: "" })).catch((error: unknown) => {
+    if (!isTransientSW(error)) console.warn("clear toolbar badge", String(error));
+  });
   run(update);
 }

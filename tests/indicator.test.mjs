@@ -151,3 +151,38 @@ test("a closed tab leaves the list of tabs with their own toolbar values", async
   for (let i = 0; i < 400 && fake.session.actionTabs.length; i++) await delay(5);
   assert.deepEqual(fake.session.actionTabs, []);
 });
+
+test("transient No SW errors retry once and never log as console.error", async (t) => {
+  const fake = browser();
+  let remaining = 1;
+  const origSetIcon = fake.chrome.action.setIcon;
+  fake.chrome.action.setIcon = async (details) => {
+    if (remaining > 0) {
+      remaining--;
+      throw new Error("No SW");
+    }
+    return origSetIcon(details);
+  };
+  const errors = [];
+  const warns = [];
+  const origError = console.error;
+  const origWarn = console.warn;
+  console.error = (...args) => errors.push(args.join(" "));
+  console.warn = (...args) => warns.push(args.join(" "));
+  t.after(() => {
+    console.error = origError;
+    console.warn = origWarn;
+  });
+
+  await start(t, fake, "retry-no-sw");
+  await fake.chrome.storage.session.set({ connection: connected });
+  const shown = await until(fake, 8, "icons/toolbar-connected-16.png");
+  assert.equal(shown.icon, "icons/toolbar-connected-16.png");
+  assert.deepEqual(errors, []);
+
+  remaining = 5;
+  await fake.chrome.storage.session.set({ connection: paused });
+  for (let i = 0; i < 400 && warns.length === 0; i++) await delay(5);
+  assert.deepEqual(errors, []);
+  assert.ok(warns.some((message) => message.includes("No SW")));
+});
