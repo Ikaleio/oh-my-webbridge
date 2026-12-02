@@ -2255,9 +2255,10 @@ test("Chrome wait idle waits for in-flight network requests and DOM mutations st
     code: "invalid_args",
   });
 
-  let domSettled = false;
+  let domSettled = true;
   let cleaned = false;
   let requestFinished = false;
+  let disabledBeforeWait = false;
   reply({
     "Runtime.evaluate": ({ expression }) => {
       if (expression.includes("__omwIdle") && expression.includes("disconnect")) {
@@ -2267,10 +2268,10 @@ test("Chrome wait idle waits for in-flight network requests and DOM mutations st
       if (expression.includes("__omwIdle")) {
         if (!requestFinished) {
           requestFinished = true;
-          f.m.networkEvent(5, "Network.loadingFinished", { requestId: "req-1" });
+          disabledBeforeWait = f.calls.some((c) => c.method === "Network.disable");
           setTimeout(() => {
-            domSettled = true;
-          }, 30);
+            f.m.networkEvent(5, "Network.loadingFinished", { requestId: "req-1" });
+          }, 40);
         }
         return { result: { type: "boolean", value: domSettled } };
       }
@@ -2296,6 +2297,52 @@ test("Chrome wait idle waits for in-flight network requests and DOM mutations st
     ],
   });
   assert.equal(out.results.length, 4);
-  assert.ok(Date.now() - startedAt >= 60);
+  assert.equal(disabledBeforeWait, false);
+  assert.ok(Date.now() - startedAt >= 100);
   assert.equal(cleaned, true);
+});
+
+test("Chrome batch wait idle follows tab switches inside the batch", async (t) => {
+  const f = await borrowFixture(t);
+  await f.borrow("task");
+  const tab6 = { id: 6, url: "https://example.test/second", status: "complete", windowId: 1 };
+  chrome.tabs.get = async (id) => (id === 6 ? tab6 : f.tab);
+  chrome.tabs.query = async () => [f.tab, tab6];
+  let requestFinished = false;
+  reply({
+    "Runtime.evaluate": ({ expression }) => {
+      if (expression.includes("__omwIdle") && expression.includes("disconnect")) {
+        return { result: { type: "undefined" } };
+      }
+      if (expression.includes("__omwIdle")) {
+        if (!requestFinished) {
+          requestFinished = true;
+          setTimeout(() => {
+            f.m.networkEvent(6, "Network.loadingFinished", { requestId: "req-6" });
+          }, 40);
+        }
+        return { result: { type: "boolean", value: true } };
+      }
+      if (expression === "fetch('/api/tab6')") {
+        f.m.networkEvent(6, "Network.requestWillBeSent", {
+          requestId: "req-6",
+          type: "Fetch",
+          request: { url: "https://example.test/api/tab6", method: "GET" },
+        });
+        return { result: { type: "string", value: "started" } };
+      }
+      return { result: { type: "boolean", value: true } };
+    },
+  });
+
+  const startedAt = Date.now();
+  const out = await f.run("task", "batch", {
+    steps: [
+      { action: "borrow_tab", args: { tabId: 6 } },
+      { action: "evaluate", args: { code: "fetch('/api/tab6')" } },
+      { action: "wait", args: { idle: 60 } },
+    ],
+  });
+  assert.equal(out.results.length, 3);
+  assert.ok(Date.now() - startedAt >= 100);
 });

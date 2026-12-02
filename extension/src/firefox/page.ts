@@ -265,7 +265,10 @@ let generation = "";
 let refs = new Map<string, Node>();
 let hovered: Element | undefined;
 let owner: string | undefined;
-const idleObservers = new Map<string, { at: number; observer: MutationObserver }>();
+const idleObservers = new Map<
+  string,
+  { at: number; observer: MutationObserver; observing: boolean }
+>();
 
 function stopIdle(key?: string): void {
   if (key !== undefined) {
@@ -934,7 +937,7 @@ const locateCommands = new Set([
   "scroll",
   "key_type",
 ]);
-function locate(args: PageArgs): Json {
+function locate(args: PageArgs): Json | Promise<Json> {
   const cmd = args.cmd ?? "get";
   if (!locateCommands.has(cmd)) fail("invalid_args", "locate cmd must be an element action");
   const by = args.by ?? "css";
@@ -1044,7 +1047,7 @@ function check(args: PageArgs, expected: boolean): Json {
     fail("state_mismatch", "control did not reach requested checked state");
   return { success: true, checked: expected };
 }
-function selectOption(args: PageArgs): Json {
+async function selectOption(args: PageArgs): Promise<Json> {
   const selector = stringArg(args.selector, "selector");
   const value = stringArg(args.value, "value");
   const element = elementAt(selector);
@@ -1083,6 +1086,7 @@ function selectOption(args: PageArgs): Json {
       element.dispatchEvent(
         new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }),
       );
+    await new Promise((resolve) => setTimeout(resolve, 50));
     list = options();
   }
   const match = list.find(
@@ -1515,20 +1519,23 @@ function wait(args: PageArgs): Json {
     if (!entry) {
       const created = {
         at: performance.now(),
+        observing: false,
         observer: new MutationObserver(() => {
           created.at = performance.now();
         }),
       };
-      if (document.documentElement) {
-        created.observer.observe(document.documentElement, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          characterData: true,
-        });
-      }
       idleObservers.set(key, created);
       entry = created;
+    }
+    if (!entry.observing && document.documentElement) {
+      entry.observer.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        characterData: true,
+      });
+      entry.observing = true;
+      entry.at = performance.now();
     }
     const baseOk = hasOther ? matched !== (args.state === "hidden") : true;
     const settled =
@@ -1579,7 +1586,7 @@ function frame(args: PageArgs): Json {
   return { frameId: chrome.runtime.getFrameId(element) };
 }
 
-function run(op: string, args: PageArgs): Json {
+function run(op: string, args: PageArgs): Json | Promise<Json> {
   switch (op) {
     case "snapshot":
       return snapshot(args);
@@ -1649,7 +1656,7 @@ async function page(op: string, args: PageArgs, nextOwner?: string): Promise<Pag
     owner = nextOwner;
   }
   try {
-    return { ok: true, value: run(op, args) };
+    return { ok: true, value: await run(op, args) };
   } catch (error) {
     // The page refused a DOM call, as storage does when the site may not
     // store data or its quota is full. A DOMException has a numeric code of

@@ -1151,3 +1151,45 @@ test("Firefox wait idle tracks in-flight webRequest calls across batch steps and
   assert.ok(Date.now() - startedAt >= 100);
   assert.equal(stoppedHandles, 1);
 });
+
+test("Firefox batch wait idle follows tab switches inside the batch", async (t) => {
+  const f = await fixture(t, {
+    sessions: { task: { tabs: [5], borrowed: [], current: 5, title: "task" } },
+    tabs: [
+      { id: 5, url: "https://example.test/a" },
+      { id: 6, url: "https://example.test/b" },
+    ],
+  });
+  f.state.page = (op, args) => {
+    if (op === "get" && args.property === "title") {
+      f.chrome.webRequest.onBeforeRequest.emit({
+        requestId: "r-6",
+        tabId: 6,
+        url: "https://example.test/api/b",
+        method: "GET",
+        type: "xmlhttprequest",
+      });
+      setTimeout(() => {
+        f.chrome.webRequest.onCompleted.emit({
+          requestId: "r-6",
+          tabId: 6,
+          url: "https://example.test/api/b",
+          statusCode: 200,
+        });
+      }, 40);
+      return { ok: true, value: { value: "Tab 6" } };
+    }
+    if (op === "wait") return { ok: true, value: { matched: true } };
+    return { ok: true, value: {} };
+  };
+  const startedAt = Date.now();
+  const out = await f.run("batch", {
+    steps: [
+      { action: "borrow_tab", args: { tabId: 6 } },
+      { action: "get", args: { property: "title" } },
+      { action: "wait", args: { idle: 60 } },
+    ],
+  });
+  assert.equal(out.results.length, 3);
+  assert.ok(Date.now() - startedAt >= 100);
+});

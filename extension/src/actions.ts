@@ -25,7 +25,14 @@ import {
 } from "./cdp.js";
 import { actionTarget, releaseLayer } from "./activity.js";
 import { feature, forgetObservations } from "./features.js";
-import { forgetFrames, resetScope, runtimeDisabled, sessionEnded, topDocument } from "./frames.js";
+import {
+  forgetFrames,
+  resetScope,
+  runtimeDisabled,
+  selectedScope,
+  sessionEnded,
+  topDocument,
+} from "./frames.js";
 import { snowflake } from "./id.js";
 import { forget as forgetNetwork, network, watchNetworkIdle } from "./network.js";
 import {
@@ -392,13 +399,18 @@ async function run(command: Command, budget: Budget): Promise<object> {
   const args = command.args ?? {};
   if (action === "batch") {
     const steps = batchSteps(args.steps);
-    const s = await getSession(name);
-    const watchTab =
-      steps.some((step) => step.action === "wait" && step.args?.idle !== undefined) &&
-      s.current !== undefined
-        ? s.current
-        : undefined;
-    const batchIdle = watchTab !== undefined ? await watchNetworkIdle(watchTab) : undefined;
+    const hasIdleWait = steps.some(
+      (step) => step.action === "wait" && step.args?.idle !== undefined,
+    );
+    const batchIdles = new Map<string, Awaited<ReturnType<typeof watchNetworkIdle>>>();
+    const watchCurrentTab = async (): Promise<void> => {
+      if (!hasIdleWait) return;
+      const s = await getSession(name);
+      if (s.current === undefined) return;
+      const sessionId = selectedScope(s.current)?.sessionId ?? "";
+      const key = `${s.current}:${sessionId}`;
+      if (!batchIdles.has(key)) batchIdles.set(key, await watchNetworkIdle(s.current));
+    };
     const results: object[] = [];
     const count = steps.length;
     try {
@@ -407,6 +419,7 @@ async function run(command: Command, budget: Budget): Promise<object> {
         // the steps before it completed.
         try {
           budget.check();
+          await watchCurrentTab();
           results.push(await execute({ ...command, action: step.action, args: step.args }, budget));
         } catch (error) {
           const { code, message } = fault(error as Error);
@@ -415,7 +428,7 @@ async function run(command: Command, budget: Budget): Promise<object> {
       }
       return { results };
     } finally {
-      await batchIdle?.stop();
+      for (const watcher of batchIdles.values()) await watcher.stop();
     }
   }
   if (action === "locate") {
@@ -1012,9 +1025,10 @@ async function run(command: Command, budget: Budget): Promise<object> {
             await new Promise(r=>setTimeout(r,50));
             list=options();
           }
-          const match=list.find(o=>o.getAttribute('data-value')===value||o.getAttribute('value')===value||(o.textContent??'').trim()===value);
+          const collapse=(s)=>(s??'').replace(/\\s+/g,' ').trim();
+          const match=list.find(o=>o.getAttribute('data-value')===value||o.getAttribute('value')===value||collapse(o.textContent)===value);
           if(!match)throw Error('option not found');
-          const picked=match.getAttribute('data-value')??match.getAttribute('value')??(match.textContent??'').trim();
+          const picked=match.getAttribute('data-value')??match.getAttribute('value')??collapse(match.textContent);
           if(match instanceof HTMLElement)match.click();
           else match.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true}));
           return {success:true,value:picked};
@@ -1075,14 +1089,17 @@ async function run(command: Command, budget: Budget): Promise<object> {
       const installExpr = `(() => {
         const store = (globalThis.__omwIdle ??= new Map());
         if (!store.has(${JSON.stringify(token)})) {
-          const entry = { at: performance.now(), obs: null };
+          const entry = { at: performance.now(), obs: null, observing: false };
           const obs = new MutationObserver(() => { entry.at = performance.now(); });
-          if (document.documentElement)
-            obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
           entry.obs = obs;
           store.set(${JSON.stringify(token)}, entry);
         }
         const cur = store.get(${JSON.stringify(token)});
+        if (!cur.observing && document.documentElement) {
+          cur.obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+          cur.observing = true;
+          cur.at = performance.now();
+        }
         return document.readyState === 'complete' && performance.now() - cur.at >= ${quietMs};
       })()`;
       const cleanupExpr = `(() => {
