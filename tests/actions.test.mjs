@@ -1146,9 +1146,14 @@ test("ending a frame selection also ends the report of a lost frame", async (t) 
 test("a frame snapshot reference resolves only while its frame stays selected", async (t) => {
   const f = await borrowFixture(t);
   await f.borrow("task");
+  const mainRef = firstRef(await f.run("task", "snapshot"));
   crossProcessFrame(f, 3);
   await f.run("task", "frame", { frameId: "oopif" });
   const ref = firstRef(await f.run("task", "snapshot"));
+  await assert.rejects(f.run("task", "get", { selector: mainRef }), { code: "stale_ref" });
+  await f.run("task", "frame", { cmd: "main" });
+  assert.equal((await f.run("task", "get", { selector: mainRef })).value, "Send");
+  await f.run("task", "frame", { frameId: "oopif" });
   assert.equal((await f.run("task", "get", { selector: ref })).value, "Send");
   assert.equal(f.calls.findLast((c) => c.method === "DOM.resolveNode").sessionId, "oopif-session");
   // The iframe is removed. Its process numbers nodes apart from the main
@@ -2049,6 +2054,32 @@ test("Chrome protected-page refusals retain their reason and use restricted_tab"
   await assert.rejects(f.run("task", "read_page"), { code: "debugger_unavailable" });
 });
 
+test("an attached tab reports a restricted debugger command", async (t) => {
+  const f = await borrowFixture(t);
+  await f.borrow("task");
+  await f.run("task", "snapshot");
+  const message = "Cannot access a chrome-extension:// URL of different extension";
+  globalThis.chrome.debugger.sendCommand = async () => {
+    throw Error(message);
+  };
+  await assert.rejects(f.run("task", "snapshot"), { code: "restricted_tab", message });
+});
+
+test("batch rejects a wait without a condition before clicking", async (t) => {
+  const f = await borrowFixture(t);
+  await f.borrow("task");
+  await assert.rejects(
+    f.run("task", "batch", {
+      steps: [
+        { action: "click", args: { x: 4, y: 5 } },
+        { action: "wait", args: { timeoutMs: 1800 } },
+      ],
+    }),
+    { code: "invalid_args", message: /batch step 2 of 2 \(wait\)/u },
+  );
+  assert.ok(!f.calls.some((c) => c.method === "Input.dispatchMouseEvent"));
+});
+
 test("a failed batch step keeps its code and names the step", async (t) => {
   const f = await borrowFixture(t);
   await f.borrow("task");
@@ -2071,4 +2102,200 @@ test("a failed batch step keeps its code and names the step", async (t) => {
     code: "browser_error",
     message: 'batch step 1 of 1 (evaluate): {"code":-32603,"message":"Internal error"}',
   });
+});
+
+test("Chrome snapshot drops InlineTextBox, supports compact mode, expands interactive roles and keeps refs across find and scoped snapshot", async (t) => {
+  const f = await borrowFixture(t);
+  await f.borrow("task");
+  reply({
+    "Accessibility.getFullAXTree": () => ({
+      nodes: [
+        {
+          nodeId: "1",
+          ignored: false,
+          role: { value: "RootWebArea" },
+          name: { value: "Settings" },
+          backendDOMNodeId: 1,
+          childIds: ["2", "6"],
+        },
+        {
+          nodeId: "2",
+          ignored: false,
+          role: { value: "generic" },
+          backendDOMNodeId: 2,
+          childIds: ["3", "5"],
+        },
+        {
+          nodeId: "3",
+          ignored: false,
+          role: { value: "button" },
+          name: { value: "Save" },
+          backendDOMNodeId: 3,
+          childIds: ["4"],
+        },
+        {
+          nodeId: "4",
+          ignored: false,
+          role: { value: "StaticText" },
+          name: { value: "Save" },
+          backendDOMNodeId: 4,
+          childIds: ["4b"],
+        },
+        {
+          nodeId: "4b",
+          ignored: false,
+          role: { value: "InlineTextBox" },
+          name: { value: "Save" },
+        },
+        {
+          nodeId: "5",
+          ignored: false,
+          role: { value: "StaticText" },
+          name: { value: "Channel 40" },
+          backendDOMNodeId: 5,
+        },
+        {
+          nodeId: "6",
+          ignored: false,
+          role: { value: "listbox" },
+          backendDOMNodeId: 6,
+          childIds: ["7"],
+        },
+        {
+          nodeId: "7",
+          ignored: false,
+          role: { value: "option" },
+          name: { value: "80 MHz" },
+          backendDOMNodeId: 7,
+          properties: [{ name: "selected", value: { value: true } }],
+        },
+      ],
+    }),
+    "DOM.resolveNode": ({ backendNodeId }) => ({
+      object: { type: "object", objectId: `node-${backendNodeId}` },
+    }),
+    "Runtime.callFunctionOn": ({ objectId, functionDeclaration }) =>
+      functionDeclaration.includes("isConnected")
+        ? { result: { type: "boolean", value: true } }
+        : { result: { type: "string", value: objectId } },
+  });
+
+  const full = await f.run("task", "snapshot");
+  assert.doesNotMatch(full.tree, /InlineTextBox/);
+  const buttonLine = full.tree.split("\n").find((line) => line.includes('button "Save"'));
+  const saveRef = buttonLine.trim().split(" ")[0];
+
+  // Scoped snapshot and find keep the initial snapshot's @e references alive.
+  const scoped = await f.run("task", "snapshot", { selector: saveRef, compact: true });
+  assert.equal(scoped.tree.split("\n").length, 1);
+  assert.match(scoped.tree, /button "Save"$/);
+  const found = await f.run("task", "find", { query: "80 mhz" });
+  assert.equal(found.matches.length, 1);
+  const optionRef = found.matches[0].trim().split(" ")[0];
+  assert.equal((await f.run("task", "get", { selector: saveRef })).value, "node-3");
+  assert.equal((await f.run("task", "get", { selector: optionRef })).value, "node-7");
+
+  // Compact full snapshot collapses bare generic wrappers, drops duplicate StaticText and keeps standalone StaticText.
+  const compact = await f.run("task", "snapshot", { compact: true });
+  const normalized = compact.tree.replace(/@e[0-9a-z]+\./gu, "@eG.");
+  assert.equal(
+    normalized,
+    [
+      '@eG.0 RootWebArea "Settings"',
+      '  @eG.1 button "Save"',
+      '  @eG.2 StaticText "Channel 40"',
+      "  @eG.3 listbox",
+      '    @eG.4 option "80 MHz" [selected=true]',
+    ].join("\n"),
+  );
+  await assert.rejects(f.run("task", "get", { selector: saveRef }), { code: "stale_ref" });
+
+  // Interactive snapshot includes ARIA option roles.
+  const interactive = await f.run("task", "snapshot", { interactive: true });
+  assert.match(interactive.tree, /option "80 MHz" \[selected=true\]/);
+});
+
+test("Chrome same-document fragment navigate waits for the fragment update and preserves @e references", async (t) => {
+  const f = await borrowFixture(t);
+  await f.borrow("task");
+  f.tab.url = "https://example.test/#/dashboard";
+  const ref = firstRef(await f.run("task", "snapshot"));
+  reply({
+    "Runtime.callFunctionOn": ({ functionDeclaration }) =>
+      functionDeclaration.includes("isConnected")
+        ? { result: { type: "boolean", value: true } }
+        : { result: { type: "string", value: "Send" } },
+  });
+  let currentUrl = "https://example.test/#/dashboard";
+  const targetUrl = "https://example.test/#/devices";
+  const debugListeners = new Set();
+  globalThis.chrome.debugger.onEvent = {
+    addListener: (fn) => debugListeners.add(fn),
+    removeListener: (fn) => debugListeners.delete(fn),
+  };
+  globalThis.chrome.tabs.get = async (id) => ({ id, url: currentUrl, status: "complete" });
+  globalThis.chrome.tabs.update = async (id, { url }) => {
+    setTimeout(() => {
+      currentUrl = url;
+      for (const fn of debugListeners)
+        fn({ tabId: id }, "Page.navigatedWithinDocument", { frameId: "main", url });
+    }, 25);
+    return { id, url: currentUrl, status: "complete" };
+  };
+  const res = await f.run("task", "navigate", { url: targetUrl });
+  assert.deepEqual(res, { success: true, tabId: 5, url: targetUrl });
+  assert.equal((await f.run("task", "get", { selector: ref })).value, "Send");
+});
+
+test("Chrome wait idle waits for in-flight network requests and DOM mutations started inside batch", async (t) => {
+  const f = await borrowFixture(t);
+  await f.borrow("task");
+  await assert.rejects(f.run("task", "wait", { idle: 10 }), { code: "invalid_args" });
+  await assert.rejects(f.run("task", "wait", { idle: true, state: "hidden" }), {
+    code: "invalid_args",
+  });
+
+  let domSettled = false;
+  let cleaned = false;
+  let requestFinished = false;
+  reply({
+    "Runtime.evaluate": ({ expression }) => {
+      if (expression.includes("__omwIdle") && expression.includes("disconnect")) {
+        cleaned = true;
+        return { result: { type: "undefined" } };
+      }
+      if (expression.includes("__omwIdle")) {
+        if (!requestFinished) {
+          requestFinished = true;
+          f.m.networkEvent(5, "Network.loadingFinished", { requestId: "req-1" });
+          setTimeout(() => {
+            domSettled = true;
+          }, 30);
+        }
+        return { result: { type: "boolean", value: domSettled } };
+      }
+      if (expression === "fetch('/api/devices')") {
+        f.m.networkEvent(5, "Network.requestWillBeSent", {
+          requestId: "req-1",
+          type: "Fetch",
+          request: { url: "https://example.test/api/devices", method: "GET" },
+        });
+        return { result: { type: "string", value: "started" } };
+      }
+      return { result: { type: "boolean", value: true } };
+    },
+  });
+
+  const startedAt = Date.now();
+  const out = await f.run("task", "batch", {
+    steps: [
+      { action: "network", args: { cmd: "start" } },
+      { action: "evaluate", args: { code: "fetch('/api/devices')" } },
+      { action: "network", args: { cmd: "stop" } },
+      { action: "wait", args: { idle: 60 } },
+    ],
+  });
+  assert.equal(out.results.length, 4);
+  assert.ok(Date.now() - startedAt >= 60);
+  assert.equal(cleaned, true);
 });

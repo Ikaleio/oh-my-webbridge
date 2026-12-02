@@ -2,6 +2,7 @@ import { fail, type JsonObject } from "./protocol.js";
 import { locatorExpression } from "./locators.js";
 import {
   forgetFrames,
+  resetScope,
   restoreLost,
   scopeGone,
   scopes,
@@ -151,6 +152,7 @@ export async function sendRoot<T extends object>(
         "the page navigated or the debugger detached during the command; observe before retrying",
       );
     }
+    if (reason === "restricted") fail("restricted_tab", chromeMessage(error as Error));
     throw error;
   }
 }
@@ -251,6 +253,18 @@ export function clearRefs(tabId: number): void {
   for (const key of tabRefs.get(tabId) ?? []) refs.delete(key);
   tabRefs.delete(tabId);
 }
+export function clearFrameRefs(tabId: number, scope: Scope | undefined): void {
+  const keys = tabRefs.get(tabId);
+  if (!keys) return;
+  tabRefs.set(
+    tabId,
+    keys.filter((key) => {
+      if (refs.get(key)?.scope?.frameId !== scope?.frameId) return true;
+      refs.delete(key);
+      return false;
+    }),
+  );
+}
 // References expire when their document is replaced. snapshot enables the root
 // session's Page events, so the main frame's Page.frameNavigated reports each
 // new main document, a reload included; tabs.onUpdated clears references when
@@ -258,6 +272,7 @@ export function clearRefs(tabId: number): void {
 // reference, including those from a snapshot of a selected frame: when that
 // frame itself is replaced or removed, frames.ts ends the selection and node()
 // rejects the references of the ended selection.
+const maxRefsPerTab = 8000;
 export function refEvent(
   tabId: number,
   method: string,
@@ -266,12 +281,19 @@ export function refEvent(
 ): void {
   if (method !== "Page.frameNavigated" && method !== "DOM.documentUpdated") return;
   const child = !!sessionId || !!(params.frame as { parentId?: string } | undefined)?.parentId;
-  if (!child) clearRefs(tabId);
+  if (!child) {
+    clearRefs(tabId);
+    if (method === "Page.frameNavigated") resetScope(tabId);
+  }
 }
 export function addRef(tabId: number, backendNodeId: number, key: string, scope?: Scope): void {
   refs.set(key, { tabId, backendNodeId, scope });
   const keys = tabRefs.get(tabId) ?? [];
   keys.push(key);
+  while (keys.length > maxRefsPerTab) {
+    const oldest = keys.shift();
+    if (oldest !== undefined) refs.delete(oldest);
+  }
   tabRefs.set(tabId, keys);
 }
 // A node that went away during a command: the element of an @e reference left
@@ -365,6 +387,7 @@ export async function node(tabId: number, selector: string): Promise<{ backendNo
       !ref ||
       ref.tabId !== tabId ||
       ref.scope?.frameId !== scope?.frameId ||
+      ref.scope?.contextId !== scope?.contextId ||
       ref.scope?.sessionId !== scope?.sessionId
     )
       fail("stale_ref", "element reference expired; take a fresh snapshot");
@@ -374,6 +397,38 @@ export async function node(tabId: number, selector: string): Promise<{ backendNo
   if (selector.startsWith("role=")) {
     const nodes = await roleNodes(tabId, selector);
     if (!nodes[0]) fail("element_missing", `no element matches ${selector}`);
+    if (nodes.length > 1 && !/\s*>>\s*nth=-?\d+$/u.test(selector)) {
+      for (const candidate of nodes) {
+        try {
+          const { object } = await elementSend<{ object: Remote }>(
+            tabId,
+            selector,
+            "DOM.resolveNode",
+            { backendNodeId: candidate.backendNodeId },
+          );
+          if (!object.objectId) continue;
+          const objectId = object.objectId;
+          try {
+            const { result } = await elementSend<{ result: Remote }>(
+              tabId,
+              selector,
+              "Runtime.callFunctionOn",
+              {
+                objectId,
+                functionDeclaration:
+                  "function(){const b=this.getBoundingClientRect();if(!b.width||!b.height)return false;const s=getComputedStyle(this);if(s.visibility==='hidden'||s.visibility==='collapse')return false;for(let p=this.parentNode instanceof ShadowRoot?this.parentNode.host:this.parentElement;p;p=p.parentNode instanceof ShadowRoot?p.parentNode.host:p.parentElement){const ps=getComputedStyle(p);if(ps.overflowX==='hidden'||ps.overflowY==='hidden'||ps.overflowX==='clip'||ps.overflowY==='clip'){const pb=p.getBoundingClientRect();if(!pb.width||!pb.height)return false;}}return true;}",
+                returnByValue: true,
+              },
+            );
+            if (result.value === true) return candidate;
+          } finally {
+            await release(tabId, objectId);
+          }
+        } catch (error) {
+          if ((error as { code?: string })?.code !== "element_missing") throw error;
+        }
+      }
+    }
     return nodes[0];
   }
   const found = await locate(tabId, selector, "[0]");

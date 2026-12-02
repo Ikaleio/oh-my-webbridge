@@ -1100,3 +1100,54 @@ test("URLs, download filenames and cookies that Firefox cannot use fail with inv
     },
   );
 });
+
+test("Firefox wait idle tracks in-flight webRequest calls across batch steps and cleans up observer state", async (t) => {
+  const f = await fixture(t, owned);
+  await assert.rejects(f.run("wait", { idle: 20 }), { code: "invalid_args" });
+  await assert.rejects(f.run("wait", { idle: true, state: "hidden" }), { code: "invalid_args" });
+
+  let domSettled = false;
+  let stoppedHandles = 0;
+  f.state.page = (op, args) => {
+    if (op === "get" && args.property === "title") {
+      f.chrome.webRequest.onBeforeRequest.emit({
+        requestId: "r-idle",
+        tabId: 5,
+        url: "https://example.test/api/items",
+        method: "GET",
+        type: "xmlhttprequest",
+      });
+      setTimeout(() => {
+        f.chrome.webRequest.onCompleted.emit({
+          requestId: "r-idle",
+          tabId: 5,
+          url: "https://example.test/api/items",
+          statusCode: 200,
+        });
+        setTimeout(() => {
+          domSettled = true;
+        }, 30);
+      }, 40);
+      return { ok: true, value: { value: "Triggered" } };
+    }
+    if (op === "wait") return { ok: true, value: { matched: domSettled } };
+    if (op === "stop_idle") {
+      stoppedHandles++;
+      return { ok: true, value: { stopped: true } };
+    }
+    return { ok: true, value: {} };
+  };
+
+  const startedAt = Date.now();
+  const batchRes = await f.run("batch", {
+    steps: [
+      { action: "network", args: { cmd: "start" } },
+      { action: "get", args: { property: "title" } },
+      { action: "network", args: { cmd: "stop" } },
+      { action: "wait", args: { idle: 60 } },
+    ],
+  });
+  assert.equal(batchRes.results.length, 4);
+  assert.ok(Date.now() - startedAt >= 100);
+  assert.equal(stoppedHandles, 1);
+});

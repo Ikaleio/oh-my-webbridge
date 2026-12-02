@@ -381,6 +381,31 @@ test(
       await call("fill", { selector: "#name", value: "" });
       assert.equal(await value("document.querySelector('#name').value"), "");
       await call("select_option", { selector: "#choice", value: "Beta" });
+      await call("evaluate", {
+        code: `document.body.insertAdjacentHTML('beforeend',
+        '<button id="aria-switch" role="switch" aria-checked="false">Wi-Fi</button><button id="aria-combo" role="combobox" aria-controls="bands">Band</button><ul id="bands"><li role="option">5 GHz</li></ul>');
+        document.querySelector('#aria-switch').onclick = e => e.target.setAttribute('aria-checked', e.target.getAttribute('aria-checked') === 'false');
+        document.querySelector('#bands').onclick = e => e.target.setAttribute('aria-selected','true'); true`,
+      });
+      await call("check", { selector: "#aria-switch" });
+      assert.equal(
+        (await call("is", { selector: "#aria-switch", property: "checked" })).value,
+        true,
+      );
+      await call("uncheck", { selector: "#aria-switch" });
+      assert.equal(
+        (await call("is", { selector: "#aria-switch", property: "checked" })).value,
+        false,
+      );
+      await call("select_option", { selector: "#aria-combo", value: "5 GHz" });
+      assert.equal(
+        (
+          await call("evaluate", {
+            code: "document.querySelector('#bands li').getAttribute('aria-selected')",
+          })
+        ).value,
+        "true",
+      );
       assert.equal(await value("document.querySelector('#choice').value"), "b");
       await call("wait", { selector: "#result" });
       await call("hover", { selector: "#submit" });

@@ -16,8 +16,30 @@ type Entry = {
 // session of a cross-process frame. Its events, response bodies and
 // Network.disable stay in that session when another frame is selected later.
 type Recording = { sessionId: string | undefined; requests: Map<string, Entry> };
+type IdleTracker = {
+  sessionId: string | undefined;
+  inflight: Set<string>;
+  lastActivity: number;
+  refs: number;
+};
 const recordings = new Map<number, Recording>();
+const idleTrackers = new Map<number, IdleTracker>();
 export function event(tabId: number, method: string, params: JsonObject, sessionId?: string): void {
+  const tracker = idleTrackers.get(tabId);
+  if (tracker && tracker.sessionId === sessionId && typeof params.requestId === "string") {
+    const id = params.requestId;
+    if (method === "Network.requestWillBeSent") {
+      const kind = typeof params.type === "string" ? params.type : "";
+      if (kind !== "WebSocket" && kind !== "EventSource") {
+        tracker.inflight.add(id);
+        tracker.lastActivity = Date.now();
+      }
+    } else if (method === "Network.responseReceived") {
+      if (tracker.inflight.has(id)) tracker.lastActivity = Date.now();
+    } else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
+      if (tracker.inflight.delete(id)) tracker.lastActivity = Date.now();
+    }
+  }
   const recording = recordings.get(tabId);
   if (!recording || recording.sessionId !== sessionId || typeof params.requestId !== "string")
     return;
@@ -47,6 +69,42 @@ export function event(tabId: number, method: string, params: JsonObject, session
 }
 export function forget(tabId: number): void {
   recordings.delete(tabId);
+  idleTrackers.delete(tabId);
+}
+export async function watchNetworkIdle(
+  tabId: number,
+): Promise<{ state: () => { inflight: number; lastActivity: number }; stop: () => Promise<void> }> {
+  const sessionId = selectedScope(tabId)?.sessionId;
+  let tracker = idleTrackers.get(tabId);
+  if (!tracker || tracker.sessionId !== sessionId) {
+    if (!recordings.has(tabId) || recordings.get(tabId)?.sessionId !== sessionId) {
+      await sendRoot(
+        tabId,
+        "Network.enable",
+        { maxTotalBufferSize: 0, maxResourceBufferSize: 0 },
+        sessionId,
+      );
+    }
+    tracker = { sessionId, inflight: new Set(), lastActivity: Date.now(), refs: 0 };
+    idleTrackers.set(tabId, tracker);
+  }
+  tracker.refs++;
+  let stopped = false;
+  return {
+    state: () => ({ inflight: tracker.inflight.size, lastActivity: tracker.lastActivity }),
+    stop: async () => {
+      if (stopped) return;
+      stopped = true;
+      tracker.refs--;
+      if (tracker.refs <= 0 && idleTrackers.get(tabId) === tracker) {
+        idleTrackers.delete(tabId);
+        const rec = recordings.get(tabId);
+        if (!rec || rec.sessionId !== sessionId) {
+          await sendRoot(tabId, "Network.disable", {}, sessionId).catch(() => {});
+        }
+      }
+    },
+  };
 }
 export async function network(
   tabId: number,
@@ -69,8 +127,10 @@ export async function network(
     // Without a recording, Network.disable goes to the selected frame's session.
     const { sessionId } = recordings.get(tabId) ?? { sessionId: selectedScope(tabId)?.sessionId };
     // Forgotten first: a recording whose frame went away still ends.
-    forget(tabId);
-    await sendRoot(tabId, "Network.disable", {}, sessionId);
+    recordings.delete(tabId);
+    const idle = idleTrackers.get(tabId);
+    if (!idle || idle.sessionId !== sessionId)
+      await sendRoot(tabId, "Network.disable", {}, sessionId);
     return { recording: false };
   }
   const recording = recordings.get(tabId);

@@ -29,7 +29,7 @@ omw call --browser firefox research batch '{"steps":[{"action":"navigate","args"
 
 Use the returned text or handles directly. For paginated text, follow `nextOffset` as `offset` until `complete`. For a control, use a current `@e` reference or semantic selector such as `label=Email`. A click can return while the old document is still visible. When the destination URL or a marker unique to the new state is known, batch the click, a `wait` for that URL, text or selector, and the observation you need. Otherwise inspect the resulting page before choosing the next action. Pass multiline or shell-sensitive input as a JSON object via stdin, e.g. `omw call research fill - < request.json`.
 
-For an iframe, select it with `frame` and take a new snapshot. If the selected document changes, reselect the intended frame, discard old references and restart reading at offset zero. Use `frame {"cmd":"main"}` to return. The [action reference](references/reference/actions.mdx) covers frame selection, selector syntax, waiting, input, uploads, network recording and error codes.
+For an iframe, select it with `frame` and take a snapshot. Use each `@e` in the frame that issued it. `frame {"cmd":"main"}` returns to the main document, where its live references work again. If a route change replaces the child and a call returns `frame_unavailable`, run `frame {"cmd":"list"}` again, select the new frame ID, and restart reading at offset zero. See the [action reference](references/reference/actions.mdx) for frame selection and reference lifetime.
 
 ## Recover from a failed action
 
@@ -47,7 +47,7 @@ After a submission, a missing acknowledgement or a site's retry button leaves th
 - `outcome_unknown`: the action may have reached the page. Check the URL, receipt, field value or other read-only evidence. If still uncertain, report the result as unconfirmed and stop before repeating the change.
 - Failed `batch`: read the message as well as the code. A runtime message starting `batch step N of M (action):` means steps 1 through N−1 completed, even for `invalid_args`. Current extensions reject a malformed step during preflight, while older ones can reach it after earlier actions. If the failure stage is unclear, inspect the page or receipt before resuming only the outstanding work.
 - `wait_timeout`: check the condition or repeat the read-only wait with `--timeout-ms` before the session name.
-- `stale_ref` or `frame_unavailable`: take a new snapshot. For a command meant for a lost frame, reselect it first.
+- `stale_ref`: take a new snapshot of the intended frame.
 - `no_tab` or `tab_missing`: for a closed task page, use another held tab or open a new page. For a failed lookup, confirm the intended tab. On `busy`, reduce concurrency.
 
 ## Browser-specific work

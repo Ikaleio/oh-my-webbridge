@@ -1,10 +1,12 @@
 import { releaseTabs } from "../release-tabs.js";
 import { releaseLayer } from "../activity.js";
 import { presetConfig, type Preset } from "../filters.js";
+import { snowflake } from "../id.js";
 import {
   batchSteps,
   fail,
   fault,
+  idleWindow,
   nextPoll,
   pause,
   stringArg,
@@ -32,7 +34,6 @@ import { cookies } from "./cookies.js";
 import { forgetHeaders, setExtraHeaders } from "./headers.js";
 import {
   callPage,
-  clearRefs,
   evaluate,
   evaluateCondition,
   forgetPage,
@@ -41,7 +42,7 @@ import {
   selectFrame,
 } from "./inject.js";
 import { createBlank, load, reload, traverse } from "./navigation.js";
-import { forgetNetwork, network } from "./network.js";
+import { forgetNetwork, network, watchNetworkIdle } from "./network.js";
 import { checkGetProperty, checkStorageCommand, type PageArgs, type PageFile } from "./page-api.js";
 import { configurePreset, forgetPreset, presetCurrent, presetStatus } from "./presets.js";
 import { closedTabId } from "./tabs.js";
@@ -176,16 +177,6 @@ async function frameOf(tabId: number, selector: string): Promise<number> {
     return find();
   }
 }
-// Clears the element references of the selected frame before another frame
-// is selected. A frame that is already gone took its references with it.
-async function leaveFrame(tabId: number): Promise<void> {
-  try {
-    await clearRefs(tabId);
-  } catch (error) {
-    if (fault(error as Error).code !== "frame_unavailable") throw error;
-  }
-  resetScope(tabId);
-}
 // One check of a wait condition, or undefined when the page navigated during
 // the check. callPage and evaluate fail with outcome_unknown only then; wait
 // does not act, so the next check runs in the next document.
@@ -252,19 +243,30 @@ async function act(command: Command, budget: Budget): Promise<object> {
   if (reason) unsupported(action, reason);
   if (action === "batch") {
     const steps = batchSteps(args.steps);
+    const s = await getSession(name);
+    const watchTab =
+      steps.some((step) => step.action === "wait" && step.args?.idle !== undefined) &&
+      s.current !== undefined
+        ? s.current
+        : undefined;
+    const batchIdle = watchTab !== undefined ? watchNetworkIdle(watchTab) : undefined;
     // A failed step keeps its code and names its position: the steps before
     // it completed.
     const results: object[] = [];
-    for (const [index, step] of steps.entries()) {
-      try {
-        budget.check();
-        results.push(await execute({ ...command, action: step.action, args: step.args }, budget));
-      } catch (error) {
-        const { code, message } = fault(error as Error);
-        fail(code, `batch step ${index + 1} of ${steps.length} (${step.action}): ${message}`);
+    try {
+      for (const [index, step] of steps.entries()) {
+        try {
+          budget.check();
+          results.push(await execute({ ...command, action: step.action, args: step.args }, budget));
+        } catch (error) {
+          const { code, message } = fault(error as Error);
+          fail(code, `batch step ${index + 1} of ${steps.length} (${step.action}): ${message}`);
+        }
       }
+      return { results };
+    } finally {
+      batchIdle?.stop();
     }
-    return { results };
   }
   const s = await getSession(name);
   budget.check();
@@ -486,11 +488,40 @@ async function act(command: Command, budget: Budget): Promise<object> {
         unsupported("evaluate contextId", "select the frame with the frame action instead");
       return { type: "value", value: await evaluate(tabId, stringArg(args.code, "code")) };
     case "wait": {
-      for (;;) {
-        const matched = await waitCheck(budget, () => waitCondition(tabId, args));
-        if (matched !== undefined && matched !== (args.state === "hidden"))
-          return { success: true };
-        await nextPoll(budget);
+      const quietMs = idleWindow(args.idle);
+      if (quietMs !== undefined && args.state === "hidden")
+        fail("invalid_args", "wait idle does not support state: hidden");
+      if (quietMs === undefined) {
+        for (;;) {
+          const matched = await waitCheck(budget, () => waitCondition(tabId, args));
+          if (matched !== undefined && matched !== (args.state === "hidden"))
+            return { success: true };
+          await nextPoll(budget);
+        }
+      }
+      const netIdle = watchNetworkIdle(tabId);
+      const token = snowflake();
+      try {
+        for (;;) {
+          const settled = await waitCheck(budget, async () => {
+            if (args.expression) {
+              const ok = await waitCondition(tabId, { expression: args.expression });
+              if (!ok) return false;
+            }
+            const domOk = await waitCondition(tabId, {
+              ...args,
+              expression: undefined,
+              handle: token,
+            });
+            const net = netIdle.state();
+            return domOk === true && net.inflight === 0 && Date.now() - net.lastActivity >= quietMs;
+          });
+          if (settled) return { success: true };
+          await nextPoll(budget);
+        }
+      } finally {
+        await callPage(tabId, "stop_idle", { handle: token }).catch(() => {});
+        netIdle.stop();
       }
     }
     case "keyboard": {
@@ -548,7 +579,7 @@ async function act(command: Command, budget: Budget): Promise<object> {
     }
     case "frame": {
       if (args.selector === "main" || args.cmd === "main") {
-        await leaveFrame(tabId);
+        resetScope(tabId);
         return { frame: "main" };
       }
       const frames = (await chrome.webNavigation.getAllFrames({ tabId })) ?? [];
@@ -569,7 +600,7 @@ async function act(command: Command, budget: Budget): Promise<object> {
         frameId = await frameOf(tabId, `iframe[name="${name}"], frame[name="${name}"]`);
       } else if (args.url) frameId = frames.find((f) => f.url === args.url)?.frameId;
       if (frameId === undefined) fail("frame_missing", "select frame by selector/frameId/name/url");
-      await leaveFrame(tabId);
+      resetScope(tabId);
       await selectFrame(tabId, frameId);
       return { frameId: String(frameId) };
     }

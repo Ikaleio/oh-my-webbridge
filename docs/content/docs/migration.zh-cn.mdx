@@ -17,7 +17,7 @@ oh-my-webbridge 的每个命令都指定一个会话、一个动作，以及一�
 ## 所有工具共通的变更 [#changes-for-every-tool]
 
 - **会话。** 每项任务使用一个会话名称，例如 `checkout`。第一个命令会打开会话，它的标签页在背景打开，并放进同一个标签页分组。任务结束时发送 `close_session`。所有会话都使用你的浏览器个人资料与其中的 cookie。
-- **引用。** 引用的格式为 `@e<generation>.<index>`，来自该标签页最新一次的 `snapshot`。以 `@e` 开头、来自其他工具或较旧快照的引用会以 `stale_ref` 失败。不带 `@` 的引用（例如 `e12`）会被当成 CSS 选择器。导航之后请重新取得快照。
+- **引用。** 使用目前文档的快照所返回的 `@e<generation>.<index>`。单独的 `e12` 会被当成 CSS 选择器。文档被取代后，请重新取得快照。详见[引用的存续期间](./reference/actions.mdx#reference-lifetime)。
 - **定位器。** `selector` 参数接受 CSS 与文字定位器，Playwright 定位器可以对应到这些形式。`role=` 完全比对名称，而 `getByRole` 在未设置 `exact: true` 时比对子字符串。串接的定位器与 `.filter()` 没有对应形式。请见[选择器](./reference/actions.mdx#selectors)。
 
 | Playwright 定位器                                      | oh-my-webbridge 选择器       |

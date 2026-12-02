@@ -9,7 +9,15 @@ import {
   withoutLayer,
 } from "./activity.js";
 import { emit, startBridge } from "./bridge.js";
-import { clearRefs, detached, onNode, rawEventTabs, refEvent, releaseInherited } from "./cdp.js";
+import {
+  attached,
+  clearRefs,
+  detached,
+  onNode,
+  rawEventTabs,
+  refEvent,
+  releaseInherited,
+} from "./cdp.js";
 import { startIndicator } from "./indicator.js";
 import { paintChrome } from "./layer.js";
 import { event as networkEvent } from "./network.js";
@@ -92,6 +100,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // reports a selected frame whose document went away.
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   if (!change.url) return;
+  if (attached(tabId) && change.status !== "loading") return;
   clearRefs(tabId);
   resetScope(tabId);
 });

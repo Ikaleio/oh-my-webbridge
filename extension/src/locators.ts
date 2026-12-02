@@ -85,6 +85,40 @@ export function resolveElements(selector: string): Element[] {
     const selected = matches.at(index);
     return selected ? [selected] : [];
   }
+  if (matches.length > 1) {
+    const isShown = (element: Element): boolean => {
+      const box = element.getBoundingClientRect();
+      if (!box.width || !box.height) return false;
+      const style = getComputedStyle(element);
+      if (style.visibility === "hidden" || style.visibility === "collapse") return false;
+      for (
+        let parent: Element | null =
+          element.parentNode instanceof ShadowRoot
+            ? element.parentNode.host
+            : element.parentElement;
+        parent;
+        parent =
+          parent.parentNode instanceof ShadowRoot ? parent.parentNode.host : parent.parentElement
+      ) {
+        const ps = getComputedStyle(parent);
+        if (
+          ps.overflowX === "hidden" ||
+          ps.overflowY === "hidden" ||
+          ps.overflowX === "clip" ||
+          ps.overflowY === "clip"
+        ) {
+          const pb = parent.getBoundingClientRect();
+          if (!pb.width || !pb.height) return false;
+        }
+      }
+      return true;
+    };
+    const shown = matches.filter(isShown);
+    if (shown.length && shown.length < matches.length) {
+      const preferred = new Set(shown);
+      return [...shown, ...matches.filter((element) => !preferred.has(element))];
+    }
+  }
   return matches;
 }
 

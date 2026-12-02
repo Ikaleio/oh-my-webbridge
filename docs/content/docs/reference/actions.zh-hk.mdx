@@ -71,11 +71,11 @@ description: 指令端點、每個瀏覽器動作、選擇器語法與錯誤碼�
 
 `read_page` 接受 UTF-16 的 `offset` 與 `pageSize`（2 至 192000，預設 192000）。用回傳的 `nextOffset` 繼續讀取，直到 `complete` 為 true、`nextOffset` 為 null。回傳的分段不會拆開代理字元對。每次呼叫都讀取所選訊框的目前文件；編輯可能改變偏移量。導覽或更換訊框後，從零開始讀取新頁面。若起始偏移落在代理字元對中間，會從該字元對的開頭讀取。
 
-`snapshot` 接受 `selector`，只傳回符合元素的無障礙子樹，也可使用上一份快照的參照。子樹快照會產生新參照，限制與有效期限和整頁快照相同。
+傳入 `selector` 可讀取符合元素的無障礙子樹，也可用 `@e` 參照指定元素。`compact: true` 會略過未命名的容器與重複文字。`interactive: true` 會列出控制項，包括 ARIA 選項、開關與樹狀清單項目。
 
 | 動作            | 引數                                                    | 備註                                                                                                                                                  |
 | --------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `snapshot`      | `interactive`、`maxDepth`、`selector`                   | 帶有 `@e` 參照的無障礙樹，另含 `url`、`title`、`truncated`。深度上限為 64。輸出在 4000 個節點或 192000 個字元時停止。                                 |
+| `snapshot`      | `interactive`、`compact`、`maxDepth`、`selector`        | 帶有 `@e` 參照的無障礙樹，另含 `url`、`title`、`truncated`。深度上限為 64。輸出在 4000 個節點或 192000 個字元時停止。                                 |
 | `find`          | `query`、快照欄位                                       | 對快照各行做不分大小寫的搜尋。最多 100 筆符合。                                                                                                       |
 | `read_page`     | `offset`、`pageSize`                                    | 回傳 `url`、`title`、從 `document.body.innerText` 讀出的 `text` 片段、`complete` 與 `nextOffset`。                                                    |
 | `evaluate`      | `code`、`contextId`                                     | 執行一個運算式，並回傳 `{ type: "value", value }`。需要 `await` 時，使用非同步 IIFE。                                                                 |
@@ -96,9 +96,9 @@ description: 指令端點、每個瀏覽器動作、選擇器語法與錯誤碼�
 | `keyboard`                         | `cmd`：`down`、`up`、`insertText`；`key`、`text`                   | 較低階的按鍵控制，用於按住修飾鍵。                                                                                                                                  |
 | `mouse`                            | `cmd`：`move`、`down`、`up`、`wheel`；`x`、`y`、`button`、`amount` | 原始的指標控制。                                                                                                                                                    |
 | `scroll`                           | `selector`，或 `direction`、`amount`、`x`、`y`                     | 指定選擇器時，把該元素捲動到中間。否則依 `amount`（0 到 100000，預設 600）朝 `up`、`down`、`left` 或 `right` 滾動滾輪。                                             |
-| `select_option`                    | `selector`、`value`                                                | 以值或顯示文字比對選項，然後觸發 `input` 與 `change`。                                                                                                              |
+| `select_option`                    | `selector`、`value`                                                | 原生選項依值或顯示文字比對，選取後觸發 `input` 與 `change`。對 ARIA 下拉式方塊，會點選 `data-value`、`value` 或文字符合的可見 `role="option"`。                     |
 | `drag`                             | `from`、`to`                                                       | 在 `from` 按下，分十個步驟移動，並在 `to` 放開。                                                                                                                    |
-| `focus`、`check`、`uncheck`        | `selector`                                                         | `check` 與 `uncheck` 會先讀取目前狀態，並驗證結果；重複執行不會切換狀態。單選按鈕只支援 `check`。                                                                   |
+| `focus`、`check`、`uncheck`        | `selector`                                                         | `check` 與 `uncheck` 會確認原生控制項、ARIA 核取方塊、開關或可勾選選單項目的最終狀態。單選按鈕只支援 `check`。                                                      |
 | `dialog`                           | `accept`、`promptText`                                             | 回應待處理的對話框。`accept` 預設為 `false`。                                                                                                                       |
 
 ## 等待 [#waiting]
@@ -107,12 +107,14 @@ description: 指令端點、每個瀏覽器動作、選擇器語法與錯誤碼�
 
 | 欄位         | 意義                                                                                      |
 | ------------ | ----------------------------------------------------------------------------------------- |
-| `selector`   | 第一個符合的元素存在、有邊界框，且不是 `visibility: hidden`。                             |
+| `selector`   | 至少一個符合的元素可見。附加 ` >>nth=N` 可檢查指定的元素。                                |
 | `text`       | `document.body.innerText` 包含該字串。                                                    |
 | `url`        | 目前的 URL 符合。`*` 可比對任意一段字元。                                                 |
 | `expression` | JavaScript 運算式為真值。                                                                 |
 | `load`       | `load` 等待 `readyState === "complete"`；`domcontentloaded` 等待文件離開 `loading` 狀態。 |
 | `state`      | `visible`（預設）或 `hidden`，後者會反轉條件。                                            |
+
+對於非同步載入的面板，`wait {"idle":true}` 會等到文件載入完成，且一段時間內未觀察到網路活動與 DOM 變動。預設等待 300 ms，也可將 `idle` 設為 50 到 5000 之間的毫秒數。可同時指定可見元素、文字、URL、運算式或載入條件。若已知最終要讀取的內容，可直接等待該內容出現。
 
 ## 框架 [#frames]
 
@@ -121,9 +123,9 @@ description: 指令端點、每個瀏覽器動作、選擇器語法與錯誤碼�
 | `frame {"cmd": "list"}`                                                     | 列出框架，包括跨行程的子框架。每筆包含 `id` 與 `url`。Chrome 可能另回傳 `name`，Firefox 會為子框架回傳 `parentId`。 |
 | `frame {"selector": "iframe#panel"}`                                        | 選取符合的 iframe 元素所載入的文件。                                                                                |
 | `frame {"frameId": "..."}`、`frame {"name": "..."}`、`frame {"url": "..."}` | 依 id、名稱或完整 URL 選取。                                                                                        |
-| `frame {"cmd": "main"}`                                                     | 回到主框架，並丟棄該框架的參照。                                                                                    |
+| `frame {"cmd": "main"}`                                                     | 回到主文件。                                                                                                        |
 
-選取框架後，頁面動作在該框架中執行。選取框架會丟棄先前的參照，並需要重新取得快照。
+頁面動作在所選框架中執行。`@e` 參照只能在產生它的框架中使用，切換回去後可繼續使用仍有效的參照。若頁面切換後換了框架，動作回傳 `frame_unavailable`，請重新執行 `frame {"cmd":"list"}`，選取新框架並取得快照。
 
 框架導覽或被移除時，選取就會結束；在 Chrome 中，分頁的偵錯工作階段結束時也會結束，例如使用者在 Chrome 的偵錯提示上按了取消，或擴充功能的 worker 重新啓動。之後第一個要在該框架執行的動作會以 `frame_unavailable` 失敗一次，再之後的動作使用主框架。
 
@@ -194,7 +196,7 @@ daemon 在內部使用 `cdp_attach`、`cdp_detach`、`artifact_read`、`artifact
 | 形式                             | 範例                                 | 比對方式                                                                 |
 | -------------------------------- | ------------------------------------ | ------------------------------------------------------------------------ |
 | CSS                              | `button[type=submit]`、`css=.card a` | 選擇器查詢。也會搜尋開啓的 shadow root。                                 |
-| `@e` 參照                        | `@e<generation>.<index>`             | 最新 `snapshot` 中的節點。                                               |
+| `@e` 參照                        | `@e<generation>.<index>`             | 所選文件快照中的節點。                                                   |
 | `role=`                          | `role=button[name="Submit"]`         | 無障礙角色，以及可選的名稱。名稱是 JSON 字串，須完全相符。               |
 | `text=`                          | `text=Sign in`、`text="Sign in"`     | 轉譯後的文字。未加引號的值比對不分大小寫的子字串；加引號的值須完全相符。 |
 | `label=`                         | `label=Email`                        | 關聯的標籤文字或 `aria-label`。                                          |
@@ -202,11 +204,11 @@ daemon 在內部使用 `cdp_attach`、`cdp_detach`、`artifact_read`、`artifact
 | `testid=`                        | `testid=search`                      | `data-testid` 屬性。                                                     |
 | `xpath=`                         | `xpath=//table//a`                   | 只在目前文件中執行的 XPath。不會穿越 shadow root。                       |
 
-附加 ` >>nth=0` 取第一個符合項，或附加 ` >>nth=-1` 取最後一個。文字、CSS 與屬性定位器會穿越開啓的 shadow root。它們看不到封閉的 shadow root。
+若有多個元素符合，動作會優先選用可見的元素。附加 ` >>nth=0` 可依原有順序取第一個符合項，` >>nth=-1` 取最後一個。文字、CSS 與屬性定位器會穿越開啓的 shadow root。
 
 ## 參照的存續期間 [#reference-lifetime]
 
-`@e` 參照屬於單一文件世代。每次快照都以新的世代為參照編號，世代是 36 進位的 Snowflake ID。在 Chrome 中，新的快照、框架選擇、新的主文件（導覽或重新載入），或分頁 URL 的變更，都會使它們失效。在所選框架內取得的快照，也會在該框架導覽、重新載入、被移除，或選取結束時過期。其他 iframe 載入或導覽，不影響它的有效性。在 Firefox 中，參照存在於產生它們的文件內；請見 [Firefox](../firefox.mdx)。
+每次快照都以新的世代 ID 為參照編號。`find`、子樹快照與同一文件內的 URL 變更都會保留仍有效的參照。取得完整快照會換掉該文件先前的參照。元素被移除或文件被取代後，對應的參照會失效。若收到 `stale_ref`，請在目標框架中重新取得快照。
 
 ## 錯誤 [#errors]
 

@@ -27,11 +27,12 @@ import { actionTarget, releaseLayer } from "./activity.js";
 import { feature, forgetObservations } from "./features.js";
 import { forgetFrames, resetScope, runtimeDisabled, sessionEnded, topDocument } from "./frames.js";
 import { snowflake } from "./id.js";
-import { forget as forgetNetwork, network } from "./network.js";
+import { forget as forgetNetwork, network, watchNetworkIdle } from "./network.js";
 import {
   batchSteps,
   fail,
   fault,
+  idleWindow,
   nextPoll,
   stringArg,
   waitCheck,
@@ -210,7 +211,11 @@ function tabUpdate(
       if (id === tabId) stop();
     };
     const stopped = (source: chrome.debugger.DebuggerSession, method: string): void => {
-      if (source.tabId === tabId && !source.sessionId && method === "Page.frameStoppedLoading")
+      if (
+        source.tabId === tabId &&
+        !source.sessionId &&
+        (method === "Page.frameStoppedLoading" || method === "Page.navigatedWithinDocument")
+      )
         stop();
     };
     const timer = setTimeout(() => stop(), ms);
@@ -228,6 +233,8 @@ function tabUpdate(
   return { next, stop };
 }
 type Navigation = {
+  sameDocument: boolean;
+  targetUrl: string;
   seen: (tab?: chrome.tabs.Tab) => void;
   started: () => boolean;
   stop: () => void;
@@ -236,7 +243,7 @@ type Navigation = {
 // tabs.update result carries it as the pending URL, and the root session as
 // Page.frameStartedNavigating. Listening starts before the update, so a
 // navigation that ends at once is still seen.
-async function navigateTo(tabId: number, url: string): Promise<Navigation> {
+async function navigateTo(tabId: number, url: string, sameDocument = false): Promise<Navigation> {
   // Without Page events the wait still ends on tab state, read on each tab
   // update and poll.
   await enablePageEvents(tabId).catch((error: Error) =>
@@ -244,7 +251,8 @@ async function navigateTo(tabId: number, url: string): Promise<Navigation> {
   );
   let started = false;
   const seen = (tab?: chrome.tabs.Tab): void => {
-    if (tab?.pendingUrl || tab?.status === "loading") started = true;
+    if (sameDocument ? tab?.url === url : tab?.pendingUrl || tab?.status === "loading")
+      started = true;
   };
   const updated = (id: number, _change: object, tab: chrome.tabs.Tab): void => {
     if (id === tabId) seen(tab);
@@ -257,7 +265,7 @@ async function navigateTo(tabId: number, url: string): Promise<Navigation> {
     if (
       source.tabId === tabId &&
       !source.sessionId &&
-      method === "Page.frameStartedNavigating" &&
+      (method === "Page.frameStartedNavigating" || method === "Page.navigatedWithinDocument") &&
       params?.url === url
     )
       started = true;
@@ -274,7 +282,7 @@ async function navigateTo(tabId: number, url: string): Promise<Navigation> {
     stop();
     throw error;
   }
-  return { seen, started: () => started, stop };
+  return { sameDocument, targetUrl: url, seen, started: () => started, stop };
 }
 // A navigation ends when the tab is complete with no pending URL, once Chrome
 // has reported it started or the tab shows a page other than about:blank. A
@@ -293,13 +301,20 @@ async function waitReady(tabId: number, budget: Budget, navigation?: Navigation)
       if (
         tab.status === "complete" &&
         !tab.pendingUrl &&
-        (!navigation || navigation.started() || (!!tab.url && tab.url !== "about:blank"))
+        (!navigation ||
+          navigation.started() ||
+          (navigation.sameDocument
+            ? tab.url === navigation.targetUrl
+            : !!tab.url && tab.url !== "about:blank"))
       )
-        return;
+        break;
       await update.next;
     } finally {
       update.stop();
     }
+  }
+  if (navigation?.sameDocument) {
+    await evaluate(tabId, "new Promise(resolve => setTimeout(resolve, 0))").catch(() => {});
   }
 }
 async function point(
@@ -377,20 +392,31 @@ async function run(command: Command, budget: Budget): Promise<object> {
   const args = command.args ?? {};
   if (action === "batch") {
     const steps = batchSteps(args.steps);
+    const s = await getSession(name);
+    const watchTab =
+      steps.some((step) => step.action === "wait" && step.args?.idle !== undefined) &&
+      s.current !== undefined
+        ? s.current
+        : undefined;
+    const batchIdle = watchTab !== undefined ? await watchNetworkIdle(watchTab) : undefined;
     const results: object[] = [];
     const count = steps.length;
-    for (const [index, step] of steps.entries()) {
-      // A failed step keeps its code; the message says which step it was, so
-      // the steps before it completed.
-      try {
-        budget.check();
-        results.push(await execute({ ...command, action: step.action, args: step.args }, budget));
-      } catch (error) {
-        const { code, message } = fault(error as Error);
-        fail(code, `batch step ${index + 1} of ${count} (${step.action}): ${message}`);
+    try {
+      for (const [index, step] of steps.entries()) {
+        // A failed step keeps its code; the message says which step it was, so
+        // the steps before it completed.
+        try {
+          budget.check();
+          results.push(await execute({ ...command, action: step.action, args: step.args }, budget));
+        } catch (error) {
+          const { code, message } = fault(error as Error);
+          fail(code, `batch step ${index + 1} of ${count} (${step.action}): ${message}`);
+        }
       }
+      return { results };
+    } finally {
+      await batchIdle?.stop();
     }
-    return { results };
   }
   if (action === "locate") {
     if (
@@ -580,6 +606,9 @@ async function run(command: Command, budget: Budget): Promise<object> {
       }
     } else {
       tabId = await tabFor(name, s, args, budget);
+      const beforeUrl = (await chrome.tabs.get(tabId)).url;
+      const sameDocument =
+        !!beforeUrl && beforeUrl !== url && beforeUrl.split("#")[0] === url.split("#")[0];
       const owned = s.tabs.includes(tabId);
       if (owned) {
         await attach(tabId);
@@ -588,10 +617,12 @@ async function run(command: Command, budget: Budget): Promise<object> {
       } else if (args.preset || args.zen || args.environment !== undefined) {
         fail("borrowed_tab", "presets apply only to task-owned tabs; open a new task tab");
       }
-      clearRefs(tabId);
-      resetScope(tabId);
+      if (!sameDocument) {
+        clearRefs(tabId);
+        resetScope(tabId);
+      }
       budget.check();
-      navigation = await navigateTo(tabId, url);
+      navigation = await navigateTo(tabId, url, sameDocument);
       if (owned) s.preset = config;
     }
     try {
@@ -817,7 +848,7 @@ async function run(command: Command, budget: Budget): Promise<object> {
     }
     case "find": {
       const query = stringArg(args.query, "query").toLocaleLowerCase();
-      const snap = await snapshot(tabId, args);
+      const snap = await snapshot(tabId, args, true);
       return {
         matches: snap.tree
           .split("\n")
@@ -956,7 +987,38 @@ async function run(command: Command, budget: Budget): Promise<object> {
       return onNode(
         tabId,
         stringArg(args.selector, "selector"),
-        `function(value){if(this.tagName!=='SELECT')throw Error('expected select');const o=Array.from(this.options).find(o=>o.value===value||o.text===value);if(!o)throw Error('option not found');this.value=o.value;this.dispatchEvent(new Event('input',{bubbles:true}));this.dispatchEvent(new Event('change',{bubbles:true}));return {success:true,value:this.value};}`,
+        `async function(value){
+          if(this.tagName==='SELECT'){
+            const o=Array.from(this.options).find(o=>o.value===value||o.text===value);
+            if(!o)throw Error('option not found');
+            this.value=o.value;
+            this.dispatchEvent(new Event('input',{bubbles:true}));
+            this.dispatchEvent(new Event('change',{bubbles:true}));
+            return {success:true,value:this.value};
+          }
+          const role=(this.getAttribute('role')??'').trim().toLowerCase().split(/\\s+/)[0]??'';
+          if(role!=='combobox')throw Error('expected select');
+          const shown=(el)=>{const b=el.getBoundingClientRect();return !!b.width&&!!b.height&&!['hidden','collapse'].includes(getComputedStyle(el).visibility);};
+          const options=()=>{
+            const ids=((this.getAttribute('aria-controls')??'')+' '+(this.getAttribute('aria-owns')??'')).trim().split(/\\s+/).filter(Boolean);
+            const root=this.getRootNode() instanceof ShadowRoot?this.getRootNode():document;
+            const scoped=ids.flatMap(id=>{const box=root.getElementById?.(id)??document.getElementById(id);return box?Array.from(box.querySelectorAll('[role="option"]')):[];}).filter(shown);
+            return ids.length?scoped:Array.from(this.querySelectorAll('[role="option"]')).filter(shown);
+          };
+          let list=options();
+          if(!list.length){
+            if(this instanceof HTMLElement)this.click();
+            else this.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true}));
+            await new Promise(r=>setTimeout(r,50));
+            list=options();
+          }
+          const match=list.find(o=>o.getAttribute('data-value')===value||o.getAttribute('value')===value||(o.textContent??'').trim()===value);
+          if(!match)throw Error('option not found');
+          const picked=match.getAttribute('data-value')??match.getAttribute('value')??(match.textContent??'').trim();
+          if(match instanceof HTMLElement)match.click();
+          else match.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true}));
+          return {success:true,value:picked};
+        }`,
         [stringArg(args.value, "value")],
       );
     case "dialog":
@@ -993,12 +1055,59 @@ async function run(command: Command, budget: Budget): Promise<object> {
       return { success: true };
     }
     case "wait": {
-      if (!args.selector && !args.expression && !args.load && !args.text && !args.url)
-        fail("invalid_args", "wait requires selector, expression, load, text or url");
-      for (;;) {
-        const matched = await waitCheck(budget, () => waitCondition(tabId, args));
-        if (matched !== (args.state === "hidden")) return { success: true };
-        await nextPoll(budget);
+      const quietMs = idleWindow(args.idle);
+      if (quietMs !== undefined && args.state === "hidden")
+        fail("invalid_args", "wait idle does not support state: hidden");
+      const hasOther = Boolean(
+        args.selector || args.expression || args.load || args.text || args.url,
+      );
+      if (!hasOther && quietMs === undefined)
+        fail("invalid_args", "wait requires selector, expression, load, text, url or idle");
+      if (quietMs === undefined) {
+        for (;;) {
+          const matched = await waitCheck(budget, () => waitCondition(tabId, args));
+          if (matched !== (args.state === "hidden")) return { success: true };
+          await nextPoll(budget);
+        }
+      }
+      const netIdle = await watchNetworkIdle(tabId);
+      const token = snowflake();
+      const installExpr = `(() => {
+        const store = (globalThis.__omwIdle ??= new Map());
+        if (!store.has(${JSON.stringify(token)})) {
+          const entry = { at: performance.now(), obs: null };
+          const obs = new MutationObserver(() => { entry.at = performance.now(); });
+          if (document.documentElement)
+            obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+          entry.obs = obs;
+          store.set(${JSON.stringify(token)}, entry);
+        }
+        const cur = store.get(${JSON.stringify(token)});
+        return document.readyState === 'complete' && performance.now() - cur.at >= ${quietMs};
+      })()`;
+      const cleanupExpr = `(() => {
+        const store = globalThis.__omwIdle;
+        const cur = store?.get(${JSON.stringify(token)});
+        cur?.obs?.disconnect();
+        store?.delete(${JSON.stringify(token)});
+      })()`;
+      try {
+        for (;;) {
+          const settled = await waitCheck(budget, async () => {
+            if (!(await evaluate<boolean>(tabId, installExpr))) return false;
+            if (hasOther) {
+              const cond = await waitCondition(tabId, args);
+              if (cond === (args.state === "hidden")) return false;
+            }
+            const net = netIdle.state();
+            return net.inflight === 0 && Date.now() - net.lastActivity >= quietMs;
+          });
+          if (settled) return { success: true };
+          await nextPoll(budget);
+        }
+      } finally {
+        await evaluate(tabId, cleanupExpr).catch(() => {});
+        await netIdle.stop();
       }
     }
     case "network":
