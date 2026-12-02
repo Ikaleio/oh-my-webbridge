@@ -1073,7 +1073,9 @@ test("locators, snapshot, ARIA controls and idle wait handle SPA panels and cust
   await ok(tab, "snapshot", { selector: "#expanded", compact: true });
   const search = await ok(tab, "find", { query: "Mesh" });
   assert.equal(search.matches.length, 2);
-  await inPage(tab, "location.hash = '#/wlan'; history.pushState({}, '', '/spa#/wlan')");
+  await inPage(tab, "location.hash = '#/wlan'");
+  assert.equal((await ok(tab, "get", { selector: topLink })).value, "Network");
+  await inPage(tab, "history.pushState({}, '', '/spa#/devices')");
   assert.equal((await ok(tab, "get", { selector: topLink })).value, "Network");
 
   // Compact snapshot collapses nested bare generic wrappers and deduplicates identical StaticText.
