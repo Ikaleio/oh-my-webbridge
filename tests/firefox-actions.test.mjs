@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setImmediate } from "node:timers/promises";
+import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { FiltersEngine } from "@ghostery/adblocker";
 import { bundle, firefoxApi } from "./fixtures/firefox-api.mjs";
+
+async function waitFor(predicate) {
+  for (let i = 0; i < 20; i++) {
+    if (predicate()) return;
+    await setImmediate();
+  }
+  const deadline = Date.now() + 2000;
+  while (!predicate() && Date.now() < deadline) await delay(5);
+}
 
 const owned = {
   sessions: { task: { tabs: [5], borrowed: [], current: 5, title: "task" } },
@@ -306,7 +315,7 @@ test("emulate adds request headers and reports every other field as unsupported"
 test("navigate filters a new task tab before loading it and waits for the commit", async (t) => {
   const f = await fixture(t, { commit: false });
   const pending = f.run("navigate", { url: "https://example.test/" });
-  for (let i = 0; i < 20 && !f.state.navigations.length; i++) await setImmediate();
+  await waitFor(() => f.state.navigations.length);
   assert.deepEqual(f.state.navigations, [{ tabId: 7, url: "https://example.test/" }]);
   const [blocking] = f.chrome.webRequest.onBeforeRequest.listeners;
   assert.deepEqual(blocking.filter, { urls: ["<all_urls>"], tabId: 7 });
@@ -338,14 +347,14 @@ test("navigate loads a new tab only after the tab's own about:blank document", a
   const url = "https://example.test/";
   const f = await fixture(t, { commit: false, blank: false });
   const pending = f.run("navigate", { url });
-  for (let i = 0; i < 20 && !f.state.tabs.has(7); i++) await setImmediate();
+  await waitFor(() => f.state.tabs.has(7));
   assert.equal(await settlesWithin(pending, 150), false);
   // A navigation issued now could be replaced by the late about:blank load.
   assert.deepEqual(f.state.navigations, [], "the tab is still loading about:blank");
   f.state.top.before(7, "about:blank");
   f.state.top.commit(7, "about:blank");
   f.state.top.complete(7, "about:blank");
-  for (let i = 0; i < 20 && !f.state.navigations.length; i++) await setImmediate();
+  await waitFor(() => f.state.navigations.length);
   assert.deepEqual(f.state.navigations, [{ tabId: 7, url }]);
   // The target load then moves to another content process; the tab reads
   // complete in between.
@@ -375,7 +384,7 @@ test("navigate ends without a new document when the response is downloaded", asy
   const url = "https://example.test/file.bin";
   const f = await fixture(t, { ...owned, commit: false });
   const pending = f.run("navigate", { url });
-  for (let i = 0; i < 20 && !f.state.navigations.length; i++) await setImmediate();
+  await waitFor(() => f.state.navigations.length);
   f.state.top.before(5, url);
   // A process switch also aborts the load and reads complete; it starts again.
   f.state.top.abort(5, url);
@@ -393,7 +402,7 @@ for (const statusCode of [204, 205])
     const url = `https://example.test/empty-${statusCode}`;
     const f = await fixture(t, { ...owned, commit: false });
     const pending = f.run("navigate", { url });
-    for (let i = 0; i < 20 && !f.state.navigations.length; i++) await setImmediate();
+    await waitFor(() => f.state.navigations.length);
     f.state.top.before(5, url);
     f.state.top.noContent(5, url, statusCode);
     assert.deepEqual(await pending, { success: true, tabId: 5, url: "https://example.test/" });
@@ -410,7 +419,7 @@ for (const { label, respond } of [
       const url = "https://example.test/file";
       const f = await fixture(t, { commit: false });
       const pending = f.run(action, { url, ...(action === "navigate" ? { newTab: true } : {}) });
-      for (let i = 0; i < 40 && !f.state.navigations.length; i++) await setImmediate();
+      await waitFor(() => f.state.navigations.length);
       assert.deepEqual(f.state.navigations, [{ tabId: 7, url }]);
       f.state.top.before(7, url);
       respond(f, 7, url);
@@ -446,7 +455,7 @@ test("navigate ends on the current document when a preset blocks it", async (t) 
   const url = "https://tracker.test/landing";
   const f = await fixture(t, { ...owned, commit: false });
   const pending = f.run("navigate", { url, preset: "anti-ad" });
-  for (let i = 0; i < 40 && !f.state.navigations.length; i++) await setImmediate();
+  await waitFor(() => f.state.navigations.length);
   f.state.top.before(5, url);
   assert.deepEqual(request(f, 5, url), [{ cancel: true }]);
   // Firefox keeps the tab's document and reports no error for the cancelled load.
@@ -459,7 +468,7 @@ test("a preset blocking the redirect target of a new tab ends its navigation", a
   const url = "https://example.test/out";
   const f = await fixture(t, { commit: false });
   const pending = f.run("navigate", { url });
-  for (let i = 0; i < 40 && !f.state.navigations.length; i++) await setImmediate();
+  await waitFor(() => f.state.navigations.length);
   f.state.top.before(7, url);
   assert.deepEqual(request(f, 7, url), [undefined]);
   f.chrome.webRequest.onBeforeRedirect.emit({
@@ -479,7 +488,7 @@ test("a request the page starts itself does not end navigate", async (t) => {
   const url = "https://example.test/next";
   const f = await fixture(t, { ...owned, commit: false });
   const pending = f.run("navigate", { url, preset: "anti-ad" });
-  for (let i = 0; i < 40 && !f.state.navigations.length; i++) await setImmediate();
+  await waitFor(() => f.state.navigations.length);
   f.state.top.before(5, url);
   // The old document navigates to a blocked address and to a 204 response.
   request(f, 5, "https://tracker.test/pixel", { requestId: "10" });
@@ -501,7 +510,7 @@ test("a 200 response after a process switch still waits for the new document", a
   const url = "https://other.test/";
   const f = await fixture(t, { ...owned, commit: false });
   const pending = f.run("navigate", { url });
-  for (let i = 0; i < 20 && !f.state.navigations.length; i++) await setImmediate();
+  await waitFor(() => f.state.navigations.length);
   f.state.top.before(5, url);
   f.state.top.abort(5, url);
   f.chrome.webRequest.onHeadersReceived.emit({
@@ -555,13 +564,13 @@ test("window_new loads its tab only after the window's about:blank document", as
   const url = "https://example.test/";
   const f = await fixture(t, { commit: false, blank: false });
   const pending = f.run("window_new", { url });
-  for (let i = 0; i < 20 && !f.state.tabs.has(7); i++) await setImmediate();
+  await waitFor(() => f.state.tabs.has(7));
   assert.equal(await settlesWithin(pending, 150), false);
   assert.deepEqual(f.state.navigations, []);
   f.state.top.before(7, "about:blank");
   f.state.top.commit(7, "about:blank");
   f.state.top.complete(7, "about:blank");
-  for (let i = 0; i < 20 && !f.state.navigations.length; i++) await setImmediate();
+  await waitFor(() => f.state.navigations.length);
   assert.deepEqual(f.state.navigations, [{ tabId: 7, url }]);
   f.state.top.before(7, url);
   f.state.top.commit(7, url);
@@ -573,7 +582,7 @@ test("navigate ends on a tab status update when Firefox shows an error page", as
   const url = "http://127.0.0.1:9/";
   const f = await fixture(t, { ...owned, commit: false });
   const pending = f.run("navigate", { url });
-  for (let i = 0; i < 20 && !f.state.navigations.length; i++) await setImmediate();
+  await waitFor(() => f.state.navigations.length);
   // A refused connection commits the error page without onCompleted.
   const tab = f.state.tabs.get(5);
   tab.url = url;
@@ -588,7 +597,7 @@ test("navigate to a fragment of the current page ends with the same-document upd
   const url = "https://example.test/#part";
   const f = await fixture(t, { ...owned, commit: false });
   const pending = f.run("navigate", { url });
-  for (let i = 0; i < 20 && !f.state.navigations.length; i++) await setImmediate();
+  await waitFor(() => f.state.navigations.length);
   const tab = f.state.tabs.get(5);
   tab.url = url;
   tab.status = "complete";
@@ -600,7 +609,7 @@ test("history back across sites waits for the restarted load", async (t) => {
   const previous = "https://other.test/";
   const f = await fixture(t, { ...owned, commit: false, history: { back: previous } });
   const pending = f.run("history", { cmd: "back" });
-  for (let i = 0; i < 20 && !f.state.navigations.length; i++) await setImmediate();
+  await waitFor(() => f.state.navigations.length);
   f.state.top.before(5, previous);
   f.state.top.abort(5, previous);
   // Between the two loads the tab reads complete.
@@ -691,7 +700,7 @@ test("a download cancelled at the deadline keeps outcome_unknown when it complet
   });
   const abort = new AbortController();
   const pending = f.run("download", { url: "/file.txt" }, abort.signal);
-  for (let i = 0; i < 20 && !f.state.downloads.length; i++) await setImmediate();
+  await waitFor(() => f.state.downloads.length);
   abort.abort();
   await assert.rejects(pending, { code: "outcome_unknown" });
   assert.deepEqual(f.state.cancelled, [41]);
