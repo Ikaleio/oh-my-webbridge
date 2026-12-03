@@ -24,4 +24,5 @@ jobs:
       - name: Refresh sources through a reviewed draft PR
         env:
           GH_TOKEN: ${{ github.token }}
+          OMW_COAUTHOR: "Alice39s <180387319+Alice39s@users.noreply.github.com>"
         run: node scripts/filter-pr.mjs

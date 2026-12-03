@@ -27,4 +27,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OMW_CREATE_TAG: "true"
+          OMW_COAUTHOR: "Alice39s <180387319+Alice39s@users.noreply.github.com>"
         run: node scripts/release-pr.mjs

@@ -423,8 +423,10 @@ test("published build inputs require fragments while internal docs do not", asyn
   await writeFile(join(dir, "docs/internal.md"), "Internal notes\n");
   await mkdir(join(dir, "benchmarks"));
   await writeFile(join(dir, "benchmarks/README.md"), "Internal benchmark methodology\n");
+  await writeFile(join(dir, "scripts/release-pr.mjs"), "// CI workflow helper\n");
+  await writeFile(join(dir, "scripts/filter-pr.mjs"), "// CI workflow helper\n");
   await run("git", ["add", "."]);
-  await run("git", ["commit", "-m", "internal docs"]);
+  await run("git", ["commit", "-m", "internal docs and CI scripts"]);
   await check();
   for (const file of [
     "scripts/archive.mjs",
@@ -1489,5 +1491,46 @@ test("a version run on release/next does not tag the unmerged version PR", async
   assert.deepEqual(
     gh.prs.map((p) => [p.number, p.title, p.state]),
     [[1, "chore(release): prepare 0.2.0", "open"]],
+  );
+});
+
+test("OMW_COAUTHOR appends a Co-authored-by trailer while keeping version tagging working", async (t) => {
+  const repo = await botRepository(t, "omw-version-coauthor-", [
+    ...releaseFiles,
+    "scripts/filter-pr.mjs",
+    "third_party/filters/sources.lock.json",
+  ]);
+  await cp("tests/fixtures/update-filters.mjs", join(repo.dev, "scripts/update-filters.mjs"));
+  const coauthor = "Maintainer <maintainer@users.noreply.github.com>";
+  const prepare = (sha) =>
+    repo.bot("scripts/release-pr.mjs", sha, {
+      OMW_CREATE_TAG: "true",
+      OMW_COAUTHOR: coauthor,
+    });
+  await repo.write("internal/bridge/presets.go", "package bridge\n");
+  await repo.write(".changeset/presets.md", fragment("minor", "Quieter task pages"));
+  const m1 = await repo.land("feat: presets");
+  const prepared = await prepare(m1);
+  assert.equal(prepared.code, 0, prepared.stderr);
+  const { head } = await repo.branchChange("release/next", m1);
+  const message = await repo.git(repo.dev, "log", "-1", "--format=%B", head);
+  assert.equal(message.trim(), `chore(release): prepare 0.2.0\n\nCo-authored-by: ${coauthor}`);
+
+  const merged = await repo.merge(1);
+  const tagged = await prepare(merged);
+  assert.equal(tagged.code, 0, tagged.stderr);
+  const gh = await repo.gh();
+  assert.deepEqual(gh.tags.at(-1), { name: "v0.2.0", sha: head });
+
+  const filterRun = await repo.bot("scripts/filter-pr.mjs", merged, {
+    FAKE_FILTER_SNAPSHOT: "2026-11-24T05:41:00.000Z",
+    OMW_COAUTHOR: coauthor,
+  });
+  assert.equal(filterRun.code, 0, filterRun.stderr);
+  const filterBranch = await repo.branchChange("maintenance/filter-lists", merged);
+  const filterMessage = await repo.git(repo.dev, "log", "-1", "--format=%B", filterBranch.head);
+  assert.equal(
+    filterMessage.trim(),
+    `chore(filters): refresh pinned protection lists (2026-11-24)\n\nCo-authored-by: ${coauthor}`,
   );
 });
