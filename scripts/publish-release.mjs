@@ -1,8 +1,9 @@
 import { verifyReleaseAssets } from "./release-assets.mjs";
-import { readFile, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
 import { promisify } from "node:util";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 const exec = promisify(execFile);
 const version = JSON.parse(await readFile("package.json", "utf8")).version;
@@ -58,19 +59,40 @@ if (release && !release.draft) {
   process.exit(0);
 }
 if (!release) {
-  await gh(
-    "release",
-    "create",
-    tag,
-    "--verify-tag",
-    "--target",
-    sha,
-    "--draft",
-    "--title",
-    version,
-    "--notes-file",
-    `docs/releases/${version}.md`,
-  );
+  let notesFile = `docs/releases/${version}.md`;
+  let tempDir;
+  if (process.env.OMW_RELEASE_GALLERY === "true") {
+    try {
+      const [notes, gallery] = await Promise.all([
+        readFile(notesFile, "utf8"),
+        readFile("docs/releases/gallery.md", "utf8"),
+      ]);
+      if (gallery.trim()) {
+        tempDir = await mkdtemp(join(tmpdir(), "omw-release-notes-"));
+        notesFile = join(tempDir, `${version}.md`);
+        await writeFile(notesFile, `${notes.trimEnd()}\n\n${gallery.trim()}\n`, "utf8");
+      }
+    } catch {
+      // Fall back to the base release notes file when no gallery file is present.
+    }
+  }
+  try {
+    await gh(
+      "release",
+      "create",
+      tag,
+      "--verify-tag",
+      "--target",
+      sha,
+      "--draft",
+      "--title",
+      version,
+      "--notes-file",
+      notesFile,
+    );
+  } finally {
+    if (tempDir) await rm(tempDir, { recursive: true, force: true });
+  }
   release = await createdDraft();
 }
 const id = release.id;

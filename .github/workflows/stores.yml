@@ -11,6 +11,11 @@ on:
         description: Submit the assets of the published GitHub Release for the checked-out version.
         type: boolean
         required: true
+      best_effort:
+        description: Warn instead of failing the caller workflow when a store blocks submission (for example, pending review or policy re-acceptance).
+        type: boolean
+        default: false
+        required: false
     secrets:
       AMO_JWT_ISSUER:
         required: true
@@ -61,10 +66,26 @@ jobs:
           access_token_lifetime: 900s
           create_credentials_file: false
           export_environment_variables: false
-      - run: node scripts/stores.mjs chrome "$COMMAND"
+      - id: submit
+        continue-on-error: ${{ inputs.best_effort || false }}
+        run: node scripts/stores.mjs chrome "$COMMAND"
         env:
           CWS_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
           GH_TOKEN: ${{ github.token }}
+      - name: Record Chrome Web Store manual follow-up
+        if: steps.submit.outcome == 'failure'
+        run: |
+          echo "::warning title=Chrome Web Store submission deferred::Submission did not complete (for example, a previous version is still PENDING_REVIEW or STAGED). Retry after review clears with: gh workflow run stores.yml -f tag=${{ github.ref_name }}"
+          {
+            echo "### Chrome Web Store submission deferred"
+            echo ""
+            echo "Automated submission failed (commonly because an earlier version is still \`PENDING_REVIEW\` or \`STAGED\`)."
+            echo "Once the Chrome Web Store dashboard is clear, resubmit this release with:"
+            echo ""
+            echo "\`\`\`bash"
+            echo "gh workflow run stores.yml -f tag=${{ github.ref_name }}"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
   addons-mozilla-org:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -79,8 +100,24 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           package: oh-my-webbridge
-      - run: node scripts/stores.mjs firefox "$COMMAND"
+      - id: submit
+        continue-on-error: ${{ inputs.best_effort || false }}
+        run: node scripts/stores.mjs firefox "$COMMAND"
         env:
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
           GH_TOKEN: ${{ github.token }}
+      - name: Record addons.mozilla.org manual follow-up
+        if: steps.submit.outcome == 'failure'
+        run: |
+          echo "::warning title=Firefox AMO submission deferred::Submission did not complete (for example, AMO requires re-accepting the Add-on Distribution Agreement at https://addons.mozilla.org/en-US/developers/addon/api/key/). Retry after resolving with: gh workflow run stores.yml -f tag=${{ github.ref_name }}"
+          {
+            echo "### Firefox addons.mozilla.org submission deferred"
+            echo ""
+            echo "Automated submission failed (commonly because AMO requires re-accepting the Add-on Distribution Agreement at https://addons.mozilla.org/en-US/developers/addon/api/key/)."
+            echo "After accepting or resolving the account prompt, resubmit this release with:"
+            echo ""
+            echo "\`\`\`bash"
+            echo "gh workflow run stores.yml -f tag=${{ github.ref_name }}"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"

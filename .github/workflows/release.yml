@@ -40,6 +40,7 @@ jobs:
       - name: Upload to draft, verify digests, then publish
         env:
           GH_TOKEN: ${{ github.token }}
+          OMW_RELEASE_GALLERY: "true"
         run: node scripts/publish-release.mjs
   stores:
     needs: [publish]
@@ -49,6 +50,7 @@ jobs:
     uses: ./.github/workflows/stores.yml
     with:
       submit: true
+      best_effort: true
     # A called workflow receives environment secrets only when its caller
     # passes them by name; the AMO job reads them from its environment.
     secrets:
