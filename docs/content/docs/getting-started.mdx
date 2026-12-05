@@ -6,6 +6,14 @@ description: Install the daemon and the browser extension, pair a browser and ru
 
 Chrome and Firefox can run side by side, and each browser is paired on its own.
 
+<Figure
+  src="/media/diagrams/getting-started-steps.png"
+  alt="Four-step quick start workflow: install the omw daemon, load and pair the extension, open a task session, and run actions or close the session."
+  caption="Four-step setup overview from installing the local daemon to running your first isolated browser session."
+  width={1280}
+  height={360}
+/>
+
 ## Requirements
 
 The wire protocol determines whether the extension and daemon can connect. Matching protocols allow different releases to work together; newer actions can still require an upgrade. `omw doctor` reports the extension release and compatibility for each browser separately. Connection settings show the extension and daemon releases; older peers may report an unknown release. Browser engine requirements are listed below.

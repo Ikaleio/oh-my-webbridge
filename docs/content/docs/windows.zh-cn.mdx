@@ -8,6 +8,14 @@ description: 在 Windows 上安装并运行 oh-my-webbridge，并选择能完整
 
 oh-my-webbridge 在 Windows 上使用与 macOS、Linux 相同的 daemon、扩展程序与命令。daemon `omw.exe` 与浏览器都在 Windows 上运行。Agent 可以从 WSL2、Git Bash 或 Python 3 调用 `omw`。Agent 不得在 PowerShell 中以 JSON 参数运行 `omw`，请见[为 Agent 选择 shell](#choose-a-shell-for-agents)。
 
+<Figure
+  src="/media/diagrams/windows-paths-flow.png"
+  alt="Windows 架构图：PowerShell、Git Bash 与 WSL2 通过回环界面共用原生 omw.exe daemon，并连接 Windows Chrome 或 Firefox。"
+  caption="单一原生 omw.exe daemon 同时服务 PowerShell、Git Bash 与 WSL2。"
+  width={1280}
+  height={360}
+/>
+
 ## 系统需求 [#requirements]
 
 - Windows 10 22H2 以上版本，或 Windows 11，x64 或 Arm64。

@@ -8,6 +8,14 @@ description: omw daemon 与浏览器扩展程序如何分工，以及一个命�
 
 oh-my-webbridge 由两个进程组成。daemon `omw` 是 Go 二进制文件，监听 `127.0.0.1:17373`。扩展程序在 Chrome 或 Firefox 内运行，通过浏览器 API 操作标签页。Agent、CLI 与 SDK 通过 HTTP 调用 daemon；daemon 通过 WebSocket 调用扩展程序。
 
+<Figure
+  src="/media/diagrams/architecture-overview.png"
+  alt="系统架构图：CLI 与 SDK 通过本机回环 HTTP 调用 Go daemon，daemon 经由加密的 omw.v2 WebSocket 路由至 Chrome 与 Firefox MV3 扩展程序，并与个人标签页隔离。"
+  caption="本机架构与信任边界：回环 HTTP 验证、加密的 omw.v2 扩展程序通道，以及任务标签页、借用标签页与个人标签页之间的隔离。"
+  width={1280}
+  height={520}
+/>
+
 ## 组件 [#components]
 
 ### Daemon [#daemon]

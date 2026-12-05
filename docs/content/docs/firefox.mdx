@@ -6,6 +6,14 @@ description: Install the Firefox extension, pair it with the daemon, and see how
 
 The Firefox build is an MV3 extension for Firefox 153 and later. It pairs with the same daemon and exposes the same actions as the Chrome extension, with the differences listed under [Actions](#actions). Where the Chrome extension uses CDP, the Firefox extension uses WebExtension APIs: page actions run in a content script, presets, network capture and extra request headers use blocking `webRequest` listeners, screenshots use `tabs.captureTab`, and `evaluate` uses `userScripts`.
 
+<Figure
+  src="/media/diagrams/firefox-setup-steps.png"
+  alt="Three-step Firefox extension setup: install from AMO or about:debugging, pair with the omw daemon token, and route sessions with --browser firefox."
+  caption="Install, pair, and route sessions to Firefox standalone or alongside Chrome."
+  width={1280}
+  height={360}
+/>
+
 ## Install
 
 <Card

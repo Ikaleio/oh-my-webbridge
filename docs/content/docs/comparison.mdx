@@ -6,6 +6,32 @@ description: How oh-my-webbridge differs from other tools that give an agent a b
 
 This page compares oh-my-webbridge 0.2.0 with other tools that give an agent a browser. The facts come from the documentation, release pages and source code of each project, read on 12 November 2026 for the versions in the first table. "Not documented" means that the documentation of the project does not say. To report an error or a newer release, open a [GitHub issue](https://github.com/oh-my-webbridge/oh-my-webbridge/issues). To move an existing setup, see [Migrate to oh-my-webbridge](./migration.mdx).
 
+## Performance and ablation benchmarks
+
+<Figure
+  src="/media/benchmarks/03-layer-waterfall-summary.png"
+  alt="OMW bridge stack latency breakdown from Raw CDP to MV3 debugger to full bridge, alongside KPI improvements across eval latency, throughput, memory, snapshot tokens, and canary filtering."
+  caption="End-to-end eval stack overhead (L0 → L1 → L2) and verified improvements from the latest performance and security release."
+  width={1360}
+  height={520}
+/>
+
+<Figure
+  src="/media/benchmarks/01-latency-throughput.png"
+  alt="Leave-one-out ablation comparing eval latency, form fill and click latency, and c16/c32 concurrent throughput across full stack, per-PR ablations, and baseline."
+  caption="Leave-one-out latency and concurrent burst throughput across 2 rotated rounds (14 Chromium 156 runs)."
+  width={1360}
+  height={640}
+/>
+
+<Figure
+  src="/media/benchmarks/02-memory-tokens-security.png"
+  alt="Leave-one-out ablation comparing daemon peak PSS, page V8 JS heap delta, dense 2,000-row snapshot wire tokens with recall, and hidden prompt-injection canary exposure."
+  caption="Memory footprint (Linux smaps_rollup PSS & V8 JS heap delta), 2,000-row dense snapshot compression, and hidden canary filtering."
+  width={1360}
+  height={600}
+/>
+
 ## Overview of all tools
 
 | Tool (version checked)                                                                                                                                  | Browsers and platforms                                                                                         | Signed-in state and scope                                                                        | How agents call it                                                       | Notes and limits                                                                                                 |

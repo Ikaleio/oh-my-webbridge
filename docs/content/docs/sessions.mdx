@@ -13,6 +13,14 @@ A session is the unit of work in oh-my-webbridge. Every command names a session,
 
 ## One session per task
 
+<Figure
+  src="/media/diagrams/sessions-lifecycle.png"
+  alt="Comparison of owned task tabs versus borrowed user tabs, showing FIFO per-session execution, recovery reserve, and non-destructive release."
+  caption="Owned task tabs open and clean up automatically; borrowed user tabs stay open and are released back untouched."
+  width={1280}
+  height={440}
+/>
+
 Give each task its own session name and reuse it for everything the task does. Tasks that run at the same time use different names. Each session keeps its own tabs, tab group, current tab, presets and frame selection. The browser runs commands from different sessions at the same time.
 
 ```sh

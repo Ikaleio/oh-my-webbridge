@@ -67,14 +67,14 @@ export default async function DocPage(props: PageProps) {
       }}
       // The sidebar page tree shows the hierarchy.
       breadcrumb={{ enabled: false }}
-      className="sm:px-6 md:px-8 md:pt-8 xl:pt-8"
+      className="px-6 pt-8 pb-16 sm:px-10 md:px-12 md:pt-10 lg:px-14 xl:pt-10"
     >
       {/* The Fumadocs title and description components carry their own sizes, so plain elements take the type roles. */}
       <h1 className="text-h1">{page.data.title}</h1>
       {page.data.description !== undefined && (
-        <p className="text-body text-fd-muted-foreground">{page.data.description}</p>
+        <p className="text-body text-fd-muted-foreground mt-1 max-w-3xl">{page.data.description}</p>
       )}
-      <div className="flex flex-row flex-wrap items-center gap-2 border-b pb-6">
+      <div className="mb-2 flex flex-row flex-wrap items-center gap-2 border-b pb-6">
         {/* Both page actions link through Next.js, which adds basePath; they take unprefixed paths. */}
         <MarkdownCopyButton markdownUrl={markdownUrl} />
         <ViewOptionsPopover

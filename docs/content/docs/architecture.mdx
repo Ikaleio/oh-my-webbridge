@@ -6,6 +6,14 @@ description: How the omw daemon and the browser extension split work, and how a 
 
 Two processes make up oh-my-webbridge. The daemon `omw` is a Go binary that listens on `127.0.0.1:17373`. The extension runs inside Chrome or Firefox and drives tabs through browser APIs. Agents, the CLI and the SDK call the daemon over HTTP; the daemon calls the extension over a WebSocket.
 
+<Figure
+  src="/media/diagrams/architecture-overview.png"
+  alt="Architecture overview showing CLI/SDK clients talking to the local Go daemon over loopback HTTP, the daemon routing encrypted omw.v2 WebSockets to Chrome and Firefox MV3 extensions, and isolated task tabs."
+  caption="Local-only architecture: loopback HTTP admission, encrypted omw.v2 extension channels, and strict isolation between owned task tabs, borrowed tabs, and personal tabs."
+  width={1280}
+  height={520}
+/>
+
 ## Components
 
 ### Daemon

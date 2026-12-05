@@ -8,6 +8,32 @@ description: oh-my-webbridge 与其他让 Agent 使用浏览器的工具有哪�
 
 本页比较 oh-my-webbridge 0.2.0 与其他让 Agent 使用浏览器的工具。内容取自各项目的文档、发布页面与源代码，读取日期为 2026 年 11 月 12 日，版本以第一张表为准。“文档未说明”表示该项目的文档没有提到。发现错误或新版本时，请开一个 [GitHub issue](https://github.com/oh-my-webbridge/oh-my-webbridge/issues)。要搬移现有设置，请见[迁移到 oh-my-webbridge](./migration.mdx)。
 
+## 性能与消融基准测试 [#performance-and-ablation-benchmarks]
+
+<Figure
+  src="/media/benchmarks/03-layer-waterfall-summary.png"
+  alt="OMW Bridge 从 Raw CDP、MV3 debugger 到完整链路的延迟拆解，以及新版在延迟、吞吐量、内存、Snapshot Token 与隐藏陷阱过滤上的实测提升。"
+  caption="端对端 eval 分层开销（L0 → L1 → L2）与最新性能及安全性改进的实测总览。"
+  width={1360}
+  height={520}
+/>
+
+<Figure
+  src="/media/benchmarks/01-latency-throughput.png"
+  alt="逐项消融测试对比 eval 延迟、表单填写点击延迟，以及 c16 与 c32 并发吞吐量。"
+  caption="2 轮顺序轮转（14 次 Chromium 156 实测）的 Leave-One-Out 延迟与并发吞吐对比。"
+  width={1360}
+  height={640}
+/>
+
+<Figure
+  src="/media/benchmarks/02-memory-tokens-security.png"
+  alt="逐项消融测试对比 daemon 峰值 PSS、页面 V8 JS 堆积变化、2,000 列稠密快照 Token 与召回率，以及隐藏提示词注入外泄率。"
+  caption="内存占用（Linux smaps_rollup PSS 与 V8 JS 堆积增量）、2,000 列稠密快照压缩与隐藏陷阱过滤实测。"
+  width={1360}
+  height={600}
+/>
+
 ## 全部工具定位比较 [#overview-of-all-tools]
 
 | 工具（核对版本）                                                                                                                                        | 支持的浏览器与平台                                                                          | 登录状态与操作范围                                                  | 调用方式                                           | 主要特点或限制                                                              |

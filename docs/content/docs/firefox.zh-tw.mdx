@@ -6,6 +6,14 @@ description: 安裝 Firefox 擴充功能，與 daemon 配對，並了解它的�
 
 Firefox 版本是適用於 Firefox 153 以上的 MV3 擴充功能。它與同一個 daemon 配對，並提供與 Chrome 擴充功能相同的動作，差異列於[動作](#actions)。Chrome 擴充功能使用 CDP 之處，Firefox 擴充功能改用 WebExtension API：頁面動作在內容指令碼中執行；預設集、網路擷取與額外的請求標頭使用會阻擋的 `webRequest` 監聽器；螢幕截圖使用 `tabs.captureTab`；`evaluate` 使用 `userScripts`。
 
+<Figure
+  src="/media/diagrams/firefox-setup-steps.png"
+  alt="Firefox 擴充功能三步設定流程：從 AMO 或 about:debugging 安裝、輸入 omw token 配對，並使用 --browser firefox 指定工作階段。"
+  caption="三個步驟完成 Firefox 安裝、配對與多瀏覽器路由，可單獨使用或與 Chrome 並行。"
+  width={1280}
+  height={360}
+/>
+
 ## 安裝 [#install]
 
 <Card

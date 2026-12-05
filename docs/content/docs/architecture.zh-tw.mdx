@@ -6,6 +6,14 @@ description: omw daemon 與瀏覽器擴充功能如何分工，以及一個指�
 
 oh-my-webbridge 由兩個行程組成。daemon `omw` 是 Go 二進位檔，監聽 `127.0.0.1:17373`。擴充功能在 Chrome 或 Firefox 內執行，透過瀏覽器 API 操作分頁。Agent、CLI 與 SDK 透過 HTTP 呼叫 daemon；daemon 透過 WebSocket 呼叫擴充功能。
 
+<Figure
+  src="/media/diagrams/architecture-overview.png"
+  alt="系統架構圖：CLI 與 SDK 透過本機回環 HTTP 呼叫 Go daemon，daemon 經由加密的 omw.v2 WebSocket 路由至 Chrome 與 Firefox MV3 擴充功能，並與個人分頁隔離。"
+  caption="本機架構與信任邊界：回環 HTTP 驗證、加密的 omw.v2 擴充功能通道，以及任務分頁、借用分頁與個人分頁之間的隔離。"
+  width={1280}
+  height={520}
+/>
+
 ## 元件 [#components]
 
 ### Daemon [#daemon]

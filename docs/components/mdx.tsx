@@ -11,6 +11,7 @@ import type { ComponentProps } from "react";
 import { Callout } from "./callout";
 import { Card } from "./card";
 import { Demo } from "./demo";
+import { Figure } from "./figure";
 import { iconComponents } from "@/lib/icons";
 import { routeHref } from "@/lib/shared";
 
@@ -43,6 +44,7 @@ export function getMDXComponents(components?: MDXComponents) {
     // design.md: 16px between cards.
     Cards: (props: ComponentProps<typeof Cards>) => <Cards {...props} className="gap-4" />,
     Demo,
+    Figure,
     File,
     Files,
     Folder,
