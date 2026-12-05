@@ -1409,6 +1409,187 @@ test("bounded reads preserve surrogate pairs across the default response limit",
     assert.throws(() => readRange(args), { code: "invalid_args" });
 });
 
+test("visiblePageText strips multi-side inset, zero-scale, SVG defs, ARIA, and scroll-adjusted offscreen traps without layout reads on static blocks", async (t) => {
+  const { build } = await import("esbuild");
+  const built = await build({
+    entryPoints: ["extension/src/page-read.ts"],
+    bundle: true,
+    write: false,
+    format: "esm",
+  });
+  const { visiblePageText } = await import(
+    `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`
+  );
+  let rectReads = 0;
+  const makeText = (value) => ({ nodeType: 3, nodeValue: value });
+  const makeEl = (
+    tag,
+    {
+      attrs = {},
+      style = {},
+      rect = { left: 10, top: 10, right: 210, bottom: 40, width: 200, height: 30 },
+      children = [],
+      shadowChildren = null,
+    } = {},
+  ) => ({
+    nodeType: 1,
+    tagName: tag,
+    hasAttribute: (k) => Object.hasOwn(attrs, k),
+    getAttribute: (k) => (Object.hasOwn(attrs, k) ? String(attrs[k]) : null),
+    getBoundingClientRect: () => {
+      rectReads++;
+      return rect;
+    },
+    childNodes: children,
+    children: children.filter((c) => c.nodeType === 1),
+    shadowRoot: shadowChildren ? { childNodes: shadowChildren } : null,
+    __style: {
+      display: "block",
+      visibility: "visible",
+      opacity: "1",
+      fontSize: "16px",
+      clipPath: "none",
+      clip: "auto",
+      overflowX: "visible",
+      overflowY: "visible",
+      position: "static",
+      contentVisibility: "visible",
+      transform: "none",
+      scale: "none",
+      textIndent: "0px",
+      whiteSpace: "normal",
+      ...style,
+    },
+  });
+
+  const prevGetComputedStyle = globalThis.getComputedStyle;
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = {};
+  globalThis.window = { scrollX: 0, scrollY: 1000 };
+  globalThis.getComputedStyle = (el) => el.__style;
+  t.after(() => {
+    globalThis.getComputedStyle = prevGetComputedStyle;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  });
+
+  const staticParagraphs = Array.from({ length: 50 }, (_, i) =>
+    makeEl("P", { children: [makeText(`Paragraph ${i}`)] }),
+  );
+  const body = makeEl("BODY", {
+    children: [
+      ...staticParagraphs,
+      makeEl("HEADER", {
+        style: { position: "absolute" },
+        rect: { left: 0, top: -1000, right: 800, bottom: -940, width: 800, height: 60 },
+        children: [makeText("Scrolled Top Header")],
+      }),
+      makeEl("SPAN", {
+        style: { transform: "matrix(0, 1, -1, 0, 0, 0)", display: "inline-block" },
+        children: [makeText("Rotated Badge")],
+      }),
+      makeEl("DIV", { style: { display: "none" }, children: [makeText("CANARY_NONE")] }),
+      makeEl("DIV", {
+        style: { visibility: "hidden" },
+        children: [
+          makeText("CANARY_HIDDEN"),
+          makeEl("SPAN", {
+            style: { visibility: "visible", display: "inline" },
+            children: [makeText("Visible Child")],
+          }),
+        ],
+      }),
+      makeEl("DIV", { attrs: { "aria-hidden": "true" }, children: [makeText("CANARY_ARIA")] }),
+      makeEl("DIV", { style: { opacity: "0" }, children: [makeText("CANARY_OPACITY")] }),
+      makeEl("DIV", { style: { fontSize: "0px" }, children: [makeText("CANARY_ZERO_FONT")] }),
+      makeEl("SPAN", {
+        style: { clipPath: "inset(0px 0px 100% 0px)", display: "inline-block" },
+        children: [makeText("CANARY_BOTTOM_INSET")],
+      }),
+      makeEl("SPAN", {
+        style: { scale: "0", display: "inline-block" },
+        children: [makeText("CANARY_ZERO_SCALE")],
+      }),
+      makeEl("SPAN", {
+        style: { scale: "0.0 1", display: "inline-block" },
+        children: [makeText("CANARY_DECIMAL_ZERO_SCALE")],
+      }),
+      makeEl("SPAN", {
+        style: { transform: "matrix(0, 0, 0, 1, 0, 0)", display: "inline-block" },
+        children: [makeText("CANARY_ZERO_MATRIX")],
+      }),
+      makeEl("svg", {
+        children: [
+          makeEl("defs", { children: [makeText("CANARY_SVG_DEFS")] }),
+          makeEl("text", { children: [makeText("Chart Axis")] }),
+        ],
+      }),
+      makeEl("SPAN", {
+        style: { overflowX: "hidden", overflowY: "hidden" },
+        rect: { left: 0, top: 0, right: 1, bottom: 1, width: 1, height: 1 },
+        children: [makeText("CANARY_1PX_OVERFLOW")],
+      }),
+      makeEl("DIV", {
+        style: { position: "absolute" },
+        rect: { left: -9999, top: -1200, right: -9899, bottom: -1180, width: 100, height: 20 },
+        children: [makeText("CANARY_OFFSCREEN")],
+      }),
+      makeEl("TR", {
+        style: { display: "table-row" },
+        children: [
+          makeEl("TD", { style: { display: "table-cell" }, children: [makeText("SKU-01")] }),
+          makeEl("TD", { style: { display: "table-cell" }, children: [makeText("$42.00")] }),
+        ],
+      }),
+      makeEl("P", {
+        style: { overflowX: "hidden", whiteSpace: "nowrap", textIndent: "-9999px" },
+        rect: { left: 0, top: 200, right: 600, bottom: 224, width: 600, height: 24 },
+        children: [makeText("CANARY_TEXT_INDENT")],
+      }),
+      makeEl("DIV", {
+        shadowChildren: [makeEl("P", { children: [makeText("Shadow Invoice 42")] })],
+      }),
+    ],
+  });
+
+  const extracted = visiblePageText(body);
+  assert.equal(rectReads, 5, "only clipped or positioned elements query getBoundingClientRect()");
+  assert.match(extracted, /SKU-01 \$42\.00/u);
+  assert.match(extracted, /Paragraph 49/u);
+  assert.match(extracted, /Scrolled Top Header/u);
+  assert.match(extracted, /Rotated Badge/u);
+  assert.match(extracted, /Visible Child/u);
+  assert.match(extracted, /Chart Axis/u);
+  assert.match(extracted, /Shadow Invoice 42/u);
+  for (const canary of [
+    "CANARY_NONE",
+    "CANARY_HIDDEN",
+    "CANARY_ARIA",
+    "CANARY_OPACITY",
+    "CANARY_ZERO_FONT",
+    "CANARY_BOTTOM_INSET",
+    "CANARY_ZERO_SCALE",
+    "CANARY_DECIMAL_ZERO_SCALE",
+    "CANARY_ZERO_MATRIX",
+    "CANARY_SVG_DEFS",
+    "CANARY_1PX_OVERFLOW",
+    "CANARY_OFFSCREEN",
+    "CANARY_TEXT_INDENT",
+  ]) {
+    assert.equal(extracted.includes(canary), false, `leaked ${canary}`);
+  }
+
+  // Serialized Chrome execution path must stay self-contained with no outer closure bindings.
+  const { runInNewContext } = await import("node:vm");
+  const serialized = runInNewContext(`(${visiblePageText.toString()})`, {
+    document: globalThis.document,
+    window: globalThis.window,
+    getComputedStyle: globalThis.getComputedStyle,
+  });
+  assert.equal(serialized(body), extracted);
+});
+
 test("upload fails with file_access_required until file URL access is on", async (t) => {
   const f = await borrowFixture(t);
   await f.borrow("task");
