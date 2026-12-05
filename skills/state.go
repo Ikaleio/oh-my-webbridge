@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -99,8 +100,7 @@ func RefreshInstalled(configDir, version string, now time.Time) ([]string, error
 	var kept []Entry
 	var refreshed []string
 	var errs []error
-	seen := make(map[string]bool)
-	changed := false
+	entries, changed := normalizeAndDeduplicateEntries(entries, version)
 
 	canonicalDir, codexDirs, manageCodex := homeCodexPaths(entries)
 	canonicalOK := false
@@ -131,16 +131,12 @@ func RefreshInstalled(configDir, version string, now time.Time) ([]string, error
 		}
 	}
 
+	seen := make(map[string]bool)
 	for _, entry := range entries {
 		guide := filepath.Join(entry.Dir, "oh-my-webbridge", "SKILL.md")
 		if _, err := os.Stat(guide); errors.Is(err, fs.ErrNotExist) {
 			changed = true
 			continue
-		}
-		canonical := canonicalSkillParent(entry.Dir)
-		if canonical != entry.Dir {
-			entry.Dir = canonical
-			changed = true
 		}
 		key := canonicalSkillKey(entry.Dir)
 		if seen[key] {
@@ -220,13 +216,51 @@ func canonicalSkillParent(abs string) string {
 
 func canonicalSkillKey(parent string) string {
 	target := filepath.Join(parent, "oh-my-webbridge")
+	key := target
 	if resolved, err := filepath.EvalSymlinks(target); err == nil {
-		return resolved
+		key = resolved
+	} else if abs, err := filepath.Abs(target); err == nil {
+		key = abs
 	}
-	if abs, err := filepath.Abs(target); err == nil {
-		return abs
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(key)
 	}
-	return target
+	return key
+}
+
+func normalizeAndDeduplicateEntries(entries []Entry, version string) ([]Entry, bool) {
+	var out []Entry
+	indexByKey := make(map[string]int, len(entries))
+	changed := false
+	for _, entry := range entries {
+		guide := filepath.Join(entry.Dir, "oh-my-webbridge", "SKILL.md")
+		if _, err := os.Stat(guide); errors.Is(err, fs.ErrNotExist) {
+			changed = true
+			continue
+		}
+		isAlias := false
+		canonical := canonicalSkillParent(entry.Dir)
+		if canonical != entry.Dir {
+			entry.Dir = canonical
+			isAlias = true
+			changed = true
+		}
+		key := canonicalSkillKey(entry.Dir)
+		if idx, exists := indexByKey[key]; exists {
+			changed = true
+			if !isAlias && out[idx].Dir != entry.Dir {
+				out[idx].Dir = entry.Dir
+			}
+			if entry.Version == version && out[idx].Version != version {
+				out[idx].Version = entry.Version
+				out[idx].Updated = entry.Updated
+			}
+			continue
+		}
+		indexByKey[key] = len(out)
+		out = append(out, entry)
+	}
+	return out, changed
 }
 
 func homeCodexPaths(entries []Entry) (string, []string, bool) {
@@ -434,10 +468,20 @@ func pruneSkillDir(entries []Entry, dir string, changed bool) ([]Entry, bool) {
 func sameSkillPath(a, b string) bool {
 	absA, errA := filepath.Abs(a)
 	absB, errB := filepath.Abs(b)
-	if errA == nil && errB == nil && absA == absB {
-		return true
+	if errA == nil && errB == nil {
+		if absA == absB || (runtime.GOOS == "windows" && strings.EqualFold(absA, absB)) {
+			return true
+		}
+	}
+	if infoA, errA := os.Stat(a); errA == nil {
+		if infoB, errB := os.Stat(b); errB == nil && os.SameFile(infoA, infoB) {
+			return true
+		}
 	}
 	evalA, errA := filepath.EvalSymlinks(a)
 	evalB, errB := filepath.EvalSymlinks(b)
-	return errA == nil && errB == nil && evalA == evalB
+	if errA == nil && errB == nil {
+		return evalA == evalB || (runtime.GOOS == "windows" && strings.EqualFold(evalA, evalB))
+	}
+	return false
 }

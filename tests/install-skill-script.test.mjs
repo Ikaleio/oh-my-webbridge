@@ -77,6 +77,7 @@ function cleanEnv(home, configHome, extra = {}) {
     OMW_HOME: configHome,
     PATH: pathParts.join(":"),
     CODEX_HOME: "",
+    CLAUDE_CONFIG_DIR: "",
     ...extra,
   };
 }
@@ -129,7 +130,10 @@ test("install.sh removes unmodified legacy ~/.codex/skills duplicate and preserv
   // Unmodified legacy ~/.codex/skills/oh-my-webbridge + symlinked CODEX_HOME copy.
   await mkdir(join(home, ".agents/skills"), { recursive: true });
   await mkdir(join(home, ".codex/skills/oh-my-webbridge/references"), { recursive: true });
-  await writeFile(join(home, ".codex/skills/oh-my-webbridge/SKILL.md"), "legacy guide\n");
+  await writeFile(
+    join(home, ".codex/skills/oh-my-webbridge/SKILL.md"),
+    "---\nname: oh-my-webbridge\n---\nlegacy guide\n",
+  );
   await writeFile(
     join(home, ".codex/skills/oh-my-webbridge/references/windows.mdx"),
     "legacy ref\n",
@@ -163,7 +167,7 @@ test("install.sh removes unmodified legacy ~/.codex/skills duplicate and preserv
 
   // If custom files exist in ~/.codex/skills/oh-my-webbridge, keep them and warn.
   await mkdir(join(home, ".codex/skills/oh-my-webbridge"), { recursive: true });
-  await writeFile(join(home, ".codex/skills/oh-my-webbridge/SKILL.md"), "legacy\n");
+  await writeFile(join(home, ".codex/skills/oh-my-webbridge/SKILL.md"), "oh-my-webbridge legacy\n");
   await writeFile(join(home, ".codex/skills/oh-my-webbridge/notes.md"), "user notes\n");
 
   const second = await exec(
@@ -176,6 +180,17 @@ test("install.sh removes unmodified legacy ~/.codex/skills duplicate and preserv
     await readFile(join(home, ".codex/skills/oh-my-webbridge/notes.md"), "utf8"),
     "user notes\n",
   );
+
+  // Also preserve unrelated directory or custom empty subdirectory inside ~/.codex/skills/oh-my-webbridge.
+  await rm(join(home, ".codex/skills/oh-my-webbridge/notes.md"));
+  await mkdir(join(home, ".codex/skills/oh-my-webbridge/custom-dir"), { recursive: true });
+  const third = await exec(
+    "bash",
+    ["docs/public/install.sh", "--from", release.fromDir, "--dir", binDir, "--no-start"],
+    { env: cleanEnv(home, configHome), timeout: 60000 },
+  );
+  assert.match(third.stderr, /warning: kept .*\.codex\/skills\/oh-my-webbridge/);
+  assert.equal(await exists(join(home, ".codex/skills/oh-my-webbridge/custom-dir")), true);
 });
 
 test("install.sh installs ~/.claude/skills when Claude Code is installed and handles symlinks", async (t) => {
@@ -223,4 +238,27 @@ test("install.sh installs ~/.claude/skills when Claude Code is installed and han
   );
   assert.equal((await lstat(join(homeB, ".claude/skills/oh-my-webbridge"))).isSymbolicLink(), true);
   assert.equal((await stat(join(homeB, ".claude/skills/oh-my-webbridge/SKILL.md"))).isFile(), true);
+
+  // Case C: Custom CLAUDE_CONFIG_DIR and broken symlink recovery in ~/.agents/skills/oh-my-webbridge.
+  const caseC = join(release.work, "case-claude-config-dir-and-broken-link");
+  const homeC = join(caseC, "home");
+  const configC = join(caseC, "omw-home");
+  const binC = join(caseC, "bin");
+  const customClaude = join(caseC, "custom-claude");
+  await mkdir(join(homeC, ".agents/skills"), { recursive: true });
+  await symlink(join(caseC, "missing-target"), join(homeC, ".agents/skills/oh-my-webbridge"));
+  await mkdir(customClaude, { recursive: true });
+  await writeFile(join(customClaude, ".claude.json"), "{}\n");
+
+  await exec(
+    "bash",
+    ["docs/public/install.sh", "--from", release.fromDir, "--dir", binC, "--no-start"],
+    {
+      env: cleanEnv(homeC, configC, { CLAUDE_CONFIG_DIR: customClaude }),
+      timeout: 60000,
+    },
+  );
+  assert.equal((await stat(join(homeC, ".agents/skills/oh-my-webbridge/SKILL.md"))).isFile(), true);
+  assert.equal((await stat(join(customClaude, "skills/oh-my-webbridge/SKILL.md"))).isFile(), true);
+  assert.equal(await exists(join(homeC, ".claude/skills/oh-my-webbridge")), false);
 });

@@ -164,10 +164,13 @@ Options:
       if ($LASTEXITCODE -ne 0) { throw "omw start failed" }
     }
 
+    $claudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME ".claude" }
+
     function Test-ClaudeCode {
       if (Get-Command claude -ErrorAction SilentlyContinue) { return $true }
       $candidates = @(
         (Join-Path $HOME ".local\bin\claude.exe"),
+        (Join-Path $claudeDir "local\claude.exe"),
         (Join-Path $HOME ".claude\local\claude.exe"),
         (Join-Path $HOME ".bun\bin\claude.exe")
       )
@@ -176,8 +179,9 @@ Options:
       foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $true }
       }
-      if ((Test-Path -LiteralPath (Join-Path $HOME ".claude.json") -PathType Leaf) -and
-        (Test-Path -LiteralPath (Join-Path $HOME ".claude") -PathType Container)) {
+      if ((Test-Path -LiteralPath $claudeDir -PathType Container) -and
+        ((Test-Path -LiteralPath (Join-Path $HOME ".claude.json") -PathType Leaf) -or
+         (Test-Path -LiteralPath (Join-Path $claudeDir ".claude.json") -PathType Leaf))) {
         return $true
       }
       foreach ($extRoot in @(".vscode\extensions", ".vscode-insiders\extensions", ".cursor\extensions", ".windsurf\extensions")) {
@@ -215,11 +219,13 @@ Options:
         return $true
       }
       if (-not $item.PSIsContainer) { return $false }
-      $hasGuide = Test-Path -LiteralPath (Join-Path $codexSkill "SKILL.md") -PathType Leaf
+      $guidePath = Join-Path $codexSkill "SKILL.md"
+      $hasGuide = (Test-Path -LiteralPath $guidePath -PathType Leaf) -and (Select-String -LiteralPath $guidePath -SimpleMatch -Pattern "oh-my-webbridge" -Quiet)
       $prefixLen = $codexSkill.TrimEnd('\', '/').Length + 1
       $extra = @(Get-ChildItem -LiteralPath $codexSkill -Recurse -Force -ErrorAction SilentlyContinue | Where-Object {
-          if ($_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
           $rel = $_.FullName.Substring($prefixLen) -replace '\\', '/'
+          if ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
+          if ($_.PSIsContainer) { return ($rel -ne "references" -and $rel -notmatch '^references/') }
           $rel -ne "SKILL.md" -and $rel -notmatch '^references/.*\.mdx$' -and $_.Name -notin @(".DS_Store", "Thumbs.db")
         })
       if ($hasGuide -and $extra.Count -eq 0) {
@@ -236,22 +242,27 @@ Options:
       $canonicalDir = Join-Path $HOME ".agents\skills"
       $skillDirs = @($canonicalDir)
       if (Test-ClaudeCode) {
-        $skillDirs += (Join-Path $HOME ".claude\skills")
+        $skillDirs += (Join-Path $claudeDir "skills")
       }
       $canonicalOk = $false
       $canonicalResolved = $null
       foreach ($skills in $skillDirs) {
+        $skillTarget = Join-Path $skills "oh-my-webbridge"
         if ($skills -ne $canonicalDir -and $canonicalResolved) {
-          $resolved = Resolve-SkillTarget (Join-Path $skills "oh-my-webbridge")
+          $resolved = Resolve-SkillTarget $skillTarget
           if ($resolved -and $resolved.Equals($canonicalResolved, [StringComparison]::OrdinalIgnoreCase)) { continue }
         }
+        $existingItem = Get-Item -LiteralPath $skillTarget -Force -ErrorAction SilentlyContinue
+        if ($existingItem -and ($existingItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -and -not (Test-Path -LiteralPath $skillTarget)) {
+          if ($existingItem.PSIsContainer) { [IO.Directory]::Delete($skillTarget) } else { [IO.File]::Delete($skillTarget) }
+        }
         $arguments = @("install-skill")
-        if (Test-Path -LiteralPath (Join-Path $skills "oh-my-webbridge")) { $arguments += "--refresh" }
+        if (Test-Path -LiteralPath $skillTarget) { $arguments += "--refresh" }
         if ((Invoke-Quiet $exe ($arguments + $skills)) -eq 0) {
-          Ok "agent skill in $skills\oh-my-webbridge"
+          Ok "agent skill in $skillTarget"
           if ($skills -eq $canonicalDir) {
             $canonicalOk = $true
-            $canonicalResolved = Resolve-SkillTarget (Join-Path $canonicalDir "oh-my-webbridge")
+            $canonicalResolved = Resolve-SkillTarget $skillTarget
           }
         } else {
           Warn "could not install the agent skill into $skills"

@@ -270,4 +270,56 @@ func TestRefreshMigratesAndCleansLegacyCodexSkills(t *testing.T) {
 			t.Fatalf("legacy ~/.codex skill should remain intact on canonical failure: %v", err)
 		}
 	})
+
+	t.Run("does not double-refresh symlink alias alongside canonical and legacy", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("CODEX_HOME", "")
+
+		configDir := t.TempDir()
+		agentsSkills := filepath.Join(home, ".agents", "skills")
+		claudeSkills := filepath.Join(home, ".claude", "skills")
+		codexSkills := filepath.Join(home, ".codex", "skills")
+
+		if err := Install(agentsSkills, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := Install(codexSkills, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(claudeSkills, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(agentsSkills, "oh-my-webbridge"), filepath.Join(claudeSkills, "oh-my-webbridge")); err != nil {
+			if os.IsPermission(err) {
+				t.Skipf("creating symlink: %v", err)
+			}
+			t.Fatal(err)
+		}
+
+		if err := writeEntries(configDir, filepath.Join(configDir, StateFile), []Entry{
+			{Dir: claudeSkills, Version: "0.6.0", Updated: time.Now().UTC()},
+			{Dir: agentsSkills, Version: "0.6.0", Updated: time.Now().UTC()},
+			{Dir: codexSkills, Version: "0.6.0", Updated: time.Now().UTC()},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		refreshed, err := RefreshInstalled(configDir, "0.6.1", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		absAgents, _ := filepath.Abs(agentsSkills)
+		if len(refreshed) != 1 || refreshed[0] != absAgents {
+			t.Fatalf("refreshed = %v, want single [%s]", refreshed, absAgents)
+		}
+		entries, err := List(configDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Dir != absAgents || entries[0].Version != "0.6.1" {
+			t.Fatalf("unexpected entries: %+v", entries)
+		}
+	})
 }

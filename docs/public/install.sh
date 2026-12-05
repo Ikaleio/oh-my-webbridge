@@ -291,11 +291,23 @@ fi
 
 # ---- skill -----------------------------------------------------------------
 
+claude_config_dir() {
+  local dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+  if [ "$TARGET" = windows ] && [ "$WSL" = 0 ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+    dir="$(unix_path "$CLAUDE_CONFIG_DIR")"
+  fi
+  printf '%s\n' "$dir"
+}
+
 has_claude_code() {
+  local claude_dir
+  claude_dir="$(claude_config_dir)"
   if command -v claude >/dev/null 2>&1; then return 0; fi
   for bin in \
     "$HOME/.local/bin/claude" \
     "$HOME/.local/bin/claude.exe" \
+    "$claude_dir/local/claude" \
+    "$claude_dir/local/claude.exe" \
     "$HOME/.claude/local/claude" \
     "$HOME/.claude/local/claude.exe" \
     "$HOME/.bun/bin/claude" \
@@ -318,7 +330,7 @@ has_claude_code() {
       [ -n "$win_bin" ] && [ -e "$win_bin" ] && return 0
     done
   fi
-  if [ -f "$HOME/.claude.json" ] && [ -d "$HOME/.claude" ]; then return 0; fi
+  if [ -d "$claude_dir" ] && { [ -f "$HOME/.claude.json" ] || [ -f "$claude_dir/.claude.json" ]; }; then return 0; fi
   for ext in \
     "$HOME/.vscode/extensions"/anthropic.claude-code-* \
     "$HOME/.vscode-insiders/extensions"/anthropic.claude-code-* \
@@ -344,12 +356,15 @@ cleanup_legacy_codex_skill() {
     return 0
   fi
   [ -d "$codex_skill" ] || return 0
-  local extra
+  local extra extra_dirs
   extra="$(find "$codex_skill" \( -type f -o -type l \) \
     ! -path "$codex_skill/SKILL.md" \
     ! -path "$codex_skill/references/*.mdx" \
     ! -name '.DS_Store' ! -name 'Thumbs.db' 2>/dev/null | head -n 1)"
-  if [ -f "$codex_skill/SKILL.md" ] && [ -z "$extra" ]; then
+  extra_dirs="$(find "$codex_skill" -mindepth 1 -type d \
+    ! -path "$codex_skill/references" \
+    ! -path "$codex_skill/references/*" 2>/dev/null | head -n 1)"
+  if [ -f "$codex_skill/SKILL.md" ] && grep -q 'oh-my-webbridge' "$codex_skill/SKILL.md" 2>/dev/null && [ -z "$extra" ] && [ -z "$extra_dirs" ]; then
     rm -rf "$codex_skill"
     rm -f "$codex_skills/.oh-my-webbridge.lock"
     ok "removed duplicate agent skill in $codex_skill (Codex reads $HOME/.agents/skills)"
@@ -363,12 +378,15 @@ if [ "$SKILL" = 1 ]; then
   canonical_dir="$HOME/.agents/skills"
   dirs=("$canonical_dir")
   if has_claude_code; then
-    dirs+=("$HOME/.claude/skills")
+    dirs+=("$(claude_config_dir)/skills")
   fi
   canonical_ok=0
   for dir in "${dirs[@]}"; do
     if [ "$dir" != "$canonical_dir" ] && same_dir "$dir/oh-my-webbridge" "$canonical_dir/oh-my-webbridge"; then
       continue
+    fi
+    if [ -L "$dir/oh-my-webbridge" ] && [ ! -e "$dir/oh-my-webbridge" ]; then
+      rm -f "$dir/oh-my-webbridge"
     fi
     target="$dir"
     [ "$TARGET" = windows ] && target="$(windows_path "$dir")"
@@ -386,6 +404,9 @@ if [ "$SKILL" = 1 ]; then
     pruned=0
     for codex_home in "$HOME/.codex" "${CODEX_HOME:-}"; do
       [ -n "$codex_home" ] || continue
+      if [ "$TARGET" = windows ] && [ "$WSL" = 0 ] && [ "$codex_home" != "$HOME/.codex" ]; then
+        codex_home="$(unix_path "$codex_home")"
+      fi
       codex_skills="$codex_home/skills"
       if [ -e "$codex_skills/oh-my-webbridge" ] || [ -L "$codex_skills/oh-my-webbridge" ]; then
         if ! same_dir "$codex_skills" "$canonical_dir"; then
