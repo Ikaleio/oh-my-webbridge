@@ -1,12 +1,15 @@
 package skills
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -98,6 +101,36 @@ func RefreshInstalled(configDir, version string, now time.Time) ([]string, error
 	var errs []error
 	seen := make(map[string]bool)
 	changed := false
+
+	canonicalDir, codexDirs, manageCodex := homeCodexPaths(entries)
+	canonicalOK := false
+	if manageCodex {
+		var migErr error
+		var migRefreshed []string
+		var migChanged bool
+		entries, migRefreshed, migChanged, canonicalOK, migErr = prepareCanonicalSkill(entries, canonicalDir, codexDirs, version, ts)
+		refreshed = append(refreshed, migRefreshed...)
+		changed = changed || migChanged
+		if migErr != nil {
+			errs = append(errs, migErr)
+		}
+		if canonicalOK {
+			canonicalTarget := filepath.Join(canonicalDir, "oh-my-webbridge")
+			for _, codexSkills := range codexDirs {
+				if sameSkillPath(codexSkills, canonicalDir) {
+					continue
+				}
+				removed, cleanErr := cleanupLegacyCodexSkill(codexSkills, canonicalTarget)
+				if cleanErr != nil {
+					errs = append(errs, cleanErr)
+				}
+				if removed {
+					entries, changed = pruneSkillDir(entries, codexSkills, changed)
+				}
+			}
+		}
+	}
+
 	for _, entry := range entries {
 		guide := filepath.Join(entry.Dir, "oh-my-webbridge", "SKILL.md")
 		if _, err := os.Stat(guide); errors.Is(err, fs.ErrNotExist) {
@@ -194,4 +227,217 @@ func canonicalSkillKey(parent string) string {
 		return abs
 	}
 	return target
+}
+
+func homeCodexPaths(entries []Entry) (string, []string, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", nil, false
+	}
+	canonicalDir := filepath.Join(home, ".agents", "skills")
+	if abs, err := filepath.Abs(canonicalDir); err == nil {
+		canonicalDir = abs
+	}
+	codexDirs := []string{filepath.Join(home, ".codex", "skills")}
+	if codexHome := strings.TrimSpace(os.Getenv("CODEX_HOME")); codexHome != "" {
+		extra := filepath.Join(codexHome, "skills")
+		if !sameSkillPath(extra, codexDirs[0]) {
+			codexDirs = append(codexDirs, extra)
+		}
+	}
+	for _, entry := range entries {
+		if sameSkillPath(entry.Dir, canonicalDir) {
+			return canonicalDir, codexDirs, true
+		}
+		for _, codexDir := range codexDirs {
+			if sameSkillPath(entry.Dir, codexDir) {
+				return canonicalDir, codexDirs, true
+			}
+		}
+	}
+	return "", nil, false
+}
+
+func prepareCanonicalSkill(entries []Entry, canonicalDir string, codexDirs []string, version string, ts time.Time) ([]Entry, []string, bool, bool, error) {
+	canonicalSkill := filepath.Join(canonicalDir, "oh-my-webbridge")
+	guidePath := filepath.Join(canonicalSkill, "SKILL.md")
+	_, guideErr := os.Stat(guidePath)
+	canonicalExists := guideErr == nil
+	if guideErr != nil && !errors.Is(guideErr, fs.ErrNotExist) {
+		return entries, nil, false, false, guideErr
+	}
+
+	canonicalIdx := -1
+	hasExistingLegacy := false
+	for i, entry := range entries {
+		if sameSkillPath(entry.Dir, canonicalDir) {
+			canonicalIdx = i
+			continue
+		}
+		for _, codexDir := range codexDirs {
+			if sameSkillPath(entry.Dir, codexDir) {
+				if _, err := os.Stat(filepath.Join(entry.Dir, "oh-my-webbridge", "SKILL.md")); err == nil {
+					hasExistingLegacy = true
+					break
+				}
+			}
+		}
+	}
+
+	if canonicalIdx >= 0 && canonicalExists {
+		if entries[canonicalIdx].Version == version {
+			return entries, nil, false, true, nil
+		}
+		if err := Install(canonicalDir, true); err != nil {
+			return entries, nil, false, false, err
+		}
+		entries[canonicalIdx].Version = version
+		entries[canonicalIdx].Updated = ts
+		return entries, []string{canonicalDir}, true, true, nil
+	}
+
+	if !hasExistingLegacy && !canonicalExists {
+		return entries, nil, false, false, nil
+	}
+	_, lstatErr := os.Lstat(canonicalSkill)
+	if err := Install(canonicalDir, lstatErr == nil); err != nil {
+		return entries, nil, false, false, err
+	}
+	if canonicalIdx >= 0 {
+		entries[canonicalIdx].Version = version
+		entries[canonicalIdx].Updated = ts
+	} else {
+		entries = append(entries, Entry{Dir: canonicalDir, Version: version, Updated: ts})
+	}
+	return entries, []string{canonicalDir}, true, true, nil
+}
+
+func cleanupLegacyCodexSkill(codexSkills, canonicalTarget string) (bool, error) {
+	codexTarget := filepath.Join(codexSkills, "oh-my-webbridge")
+	info, err := os.Lstat(codexTarget)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	lockPath := filepath.Join(codexSkills, ".oh-my-webbridge.lock")
+	lock := flock.New(lockPath)
+	if err := lock.Lock(); err != nil {
+		return false, err
+	}
+	removed := false
+	defer func() {
+		_ = lock.Unlock()
+		if removed {
+			_ = os.Remove(lockPath)
+		}
+	}()
+
+	// Re-check under lock.
+	info, err = os.Lstat(codexTarget)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || sameSkillPath(codexTarget, canonicalTarget) {
+		if err := os.Remove(codexTarget); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+		removed = true
+		slog.Info("removed duplicate codex skill link", "path", codexTarget)
+		return true, nil
+	}
+	if !info.IsDir() {
+		return false, nil
+	}
+	managed, err := isManagedSkillCopy(codexTarget)
+	if err != nil {
+		return false, err
+	}
+	if !managed {
+		slog.Warn("kept duplicate skill with custom files", "path", codexTarget)
+		return false, nil
+	}
+	if err := os.RemoveAll(codexTarget); err != nil {
+		return false, err
+	}
+	removed = true
+	slog.Info("removed duplicate codex skill", "path", codexTarget)
+	return true, nil
+}
+
+func isManagedSkillCopy(dir string) (bool, error) {
+	guidePath := filepath.Join(dir, "SKILL.md")
+	guideInfo, err := os.Lstat(guidePath)
+	if err != nil || !guideInfo.Mode().IsRegular() {
+		return false, nil
+	}
+	data, err := os.ReadFile(guidePath)
+	if err != nil || !bytes.Contains(data, []byte("oh-my-webbridge")) {
+		return false, nil
+	}
+	clean := true
+	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		if entry.Type()&os.ModeSymlink != 0 {
+			clean = false
+			return fs.SkipAll
+		}
+		if entry.IsDir() {
+			if relSlash == "references" || strings.HasPrefix(relSlash, "references/") {
+				return nil
+			}
+			clean = false
+			return fs.SkipAll
+		}
+		name := entry.Name()
+		if relSlash == "SKILL.md" || name == ".DS_Store" || name == "Thumbs.db" {
+			return nil
+		}
+		if strings.HasPrefix(relSlash, "references/") && strings.HasSuffix(relSlash, ".mdx") {
+			return nil
+		}
+		clean = false
+		return fs.SkipAll
+	})
+	if err != nil {
+		return false, err
+	}
+	return clean, nil
+}
+
+func pruneSkillDir(entries []Entry, dir string, changed bool) ([]Entry, bool) {
+	var out []Entry
+	for _, entry := range entries {
+		if sameSkillPath(entry.Dir, dir) {
+			changed = true
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out, changed
+}
+
+func sameSkillPath(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA == nil && errB == nil && absA == absB {
+		return true
+	}
+	evalA, errA := filepath.EvalSymlinks(a)
+	evalB, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && evalA == evalB
 }
