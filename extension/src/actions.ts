@@ -18,12 +18,14 @@ import {
   evaluate,
   nodeCommand,
   onNode,
+  withObject,
   pageEventsDisabled,
   send,
   sendRoot,
   rawEventTabs,
 } from "./cdp.js";
 import { actionTarget, releaseLayer } from "./activity.js";
+import type { Rect } from "./overlay.js";
 import { feature, forgetObservations } from "./features.js";
 import {
   forgetFrames,
@@ -339,11 +341,7 @@ async function point(
     // center another element would receive the input. Transient reflows or
     // transitions in SPAs can briefly cover a target, so retry within a short
     // bounded window before failing.
-    const checkReach = () =>
-      onNode<"hidden" | "covered" | true>(
-        tabId,
-        selector,
-        `async function(){
+    const reachFn = `async function(){
       const before=this.getBoundingClientRect();
       this.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
       const after=this.getBoundingClientRect();
@@ -356,20 +354,25 @@ async function point(
       if(!r.width||!r.height) return 'hidden';
       if(!hit||!(hit===this||this.contains(hit))) return 'covered';
       return true;
-    }`,
-      );
+    }`;
     let reach: "hidden" | "covered" | true = "covered";
+    let quad: number[] | undefined;
     for (let attempt = 0; attempt <= 6; attempt++) {
       budget.check();
-      reach = await checkReach();
+      const step = await withObject(tabId, selector, async ({ send: sendNode, callFunction }) => {
+        const state = await callFunction<"hidden" | "covered" | true>(reachFn);
+        if (state !== true) return { state, quad: undefined };
+        const result = await sendNode<{ quads: number[][] }>("DOM.getContentQuads");
+        return { state, quad: result.quads[0] };
+      });
+      reach = step.state;
+      quad = step.quad;
       if (reach !== "covered") break;
       if (attempt === 6 || budget.deadline - Date.now() <= 50) break;
       await pause(50, budget.signal);
     }
     if (reach === "hidden") fail("element_hidden", "element is hidden: it has no box");
     if (reach === "covered") fail("element_action_failed", "element is covered by another element");
-    const result = await nodeCommand<{ quads: number[][] }>(tabId, selector, "DOM.getContentQuads");
-    const quad = result.quads[0];
     if (!quad || quad.length !== 8) fail("element_hidden", "element has no content quad");
     const target = quadRect(tabId, quad);
     if (target) actionTarget(tabId, target, action);
@@ -921,11 +924,13 @@ async function run(command: Command, budget: Budget): Promise<object> {
     case "fill": {
       const selector = stringArg(args.selector, "selector");
       if (typeof args.value !== "string") fail("invalid_args", "value must be a string");
-      await onNode(
+      const rect = await onNode<Rect | boolean>(
         tabId,
         selector,
-        `function(){this.focus();if(this.isContentEditable){const r=document.createRange();r.selectNodeContents(this);const s=getSelection();s.removeAllRanges();s.addRange(r);}else if(typeof this.select==='function'){this.select();}else{throw Error('element is not editable');}return true;}`,
+        `function(){this.focus();if(this.isContentEditable){const r=document.createRange();r.selectNodeContents(this);const s=getSelection();s.removeAllRanges();s.addRange(r);}else if(typeof this.select==='function'){this.select();}else{throw Error('element is not editable');}const b=this.getBoundingClientRect();return {x:b.left,y:b.top,width:b.width,height:b.height};}`,
       );
+      if (typeof rect === "object" && rect !== null && "x" in rect && topDocument(tabId))
+        actionTarget(tabId, rect, "fill");
       budget.check();
       // Chrome emits trusted beforeinput/input; no synthetic JS value setter is needed.
       if (args.value === "") {
