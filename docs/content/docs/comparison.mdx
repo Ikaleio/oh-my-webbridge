@@ -1,146 +1,128 @@
 ---
 title: Comparison with other tools
 icon: Scale
-description: How oh-my-webbridge differs from other tools that give an agent a browser, and which tasks another tool covers better.
+description: How oh-my-webbridge differs from other tools that give an agent a browser, verified Track A benchmarks, and when another tool covers a task better.
 ---
 
-This page compares oh-my-webbridge 0.2.0 with other tools that give an agent a browser. The facts come from the documentation, release pages and source code of each project, read on 12 November 2026 for the versions in the first table. "Not documented" means that the documentation of the project does not say. To report an error or a newer release, open a [GitHub issue](https://github.com/oh-my-webbridge/oh-my-webbridge/issues). To move an existing setup, see [Migrate to oh-my-webbridge](./migration.mdx).
+This page compares oh-my-webbridge `0.6.0` with other tools that give an agent a browser. Benchmark numbers come from GitHub Actions runs on Chrome for Testing `158.0.8127.107` (Linux 4-vCPU, three rotated fresh-browser rounds, commit `45c0ef5`). Feature entries reflect each project's public documentation, releases, and source code; capabilities reached only by executing arbitrary code count as unsupported. To report a correction or a new release, open a [GitHub issue](https://github.com/oh-my-webbridge/oh-my-webbridge/issues). To move an existing setup, see [Migrate to oh-my-webbridge](./migration.mdx).
 
-## Performance and ablation benchmarks
+<Cards>
+  <Card title="Default signed-in scope" href="#access-isolation-and-local-security">
+    Drives Chrome (`chrome.debugger`) and Firefox (WebExtension APIs) without launching a separate
+    debug browser, isolating agent tabs from personal tabs.
+  </Card>
+  <Card title="1.97 ms Eval · 1,055 req/s c16" href="#performance-and-ablation-benchmarks">
+    Leads Track A agent bridges on action latency and concurrent throughput at 18.3 MiB Peak PSS,
+    with zero chunked-HTTP or timer settle penalties.
+  </Card>
+  <Card title="100% 2k recall · 0% canary leak" href="#performance-and-ablation-benchmarks">
+    Compacts 2,000-row dense snapshots to 36,443 wire tokens at 100% row recall while filtering
+    hidden CSS/ARIA prompt-injection traps in `read_page` and `snapshot`.
+  </Card>
+  <Card title="When to pick another tool" href="#ecosystem-landscape-and-tool-chooser">
+    Choose MCP-native runners, Playwright/DevTools traces, isolated headless CI cookie jars,
+    Edge-specific setups, or model-bundled browsers where they fit better.
+  </Card>
+</Cards>
+
+## Performance and ablation benchmarks [#performance-and-ablation-benchmarks]
+
+Comparators are partitioned by execution surface so CLI/HTTP/MCP agent bridges (Track A) never mix with raw CDP/WebDriver libraries (Track B) or cloud/login shims (Track C). Upstream action-settle waits (`playwright-mcp` 500 ms default `--timeout-settle`, `chrome-devtools-mcp` 100 ms navigation helper wait, and `kimi-webbridge`/`opencode-browse` 1,000 ms click settles) are preserved as shipped.
+
+<Figure
+  src="/media/diagrams/comparison-track-a-metrics.png"
+  alt="Four-panel Track A benchmark comparing oh-my-webbridge, open-browser-use, kimi-webbridge, agent-browser, opencode-browse, chrome-devtools-mcp, and playwright-mcp across action latency, concurrent scaling, daemon PSS/USS memory, and dense recall with hidden canary exposure."
+  caption="Track A Agent Bridge benchmarks on Chrome 158 (v0.6.0, 3 rotated rounds, N=120 pooled evals): latency, c1–c32 concurrency scaling, Linux smaps_rollup memory, and prompt-injection canary filtering."
+  width={1360}
+  height={840}
+/>
 
 <Figure
   src="/media/benchmarks/03-layer-waterfall-summary.png"
   alt="OMW bridge stack latency breakdown from Raw CDP to MV3 debugger to full bridge, alongside KPI improvements across eval latency, throughput, memory, snapshot tokens, and canary filtering."
-  caption="End-to-end eval stack overhead (L0 → L1 → L2) and verified improvements from the latest performance and security release."
+  caption="End-to-end eval stack decomposition (L0 Raw CDP → L1 MV3 debugger → L2 Go daemon + omw.v2 channel) and verified v0.6.0 improvements across PRs #99–#104."
   width={1360}
   height={520}
 />
 
-<Figure
-  src="/media/benchmarks/01-latency-throughput.png"
-  alt="Leave-one-out ablation comparing eval latency, form fill and click latency, and c16/c32 concurrent throughput across full stack, per-PR ablations, and baseline."
-  caption="Leave-one-out latency and concurrent burst throughput across 2 rotated rounds (14 Chromium 156 runs)."
-  width={1360}
-  height={640}
-/>
+<Tabs items={["Latency & Throughput Ablation", "Memory, Tokens & Security Ablation"]}>
+  <Tab value="Latency & Throughput Ablation">
+    <Figure
+      src="/media/benchmarks/01-latency-throughput.png"
+      alt="Leave-one-out ablation comparing eval latency, form fill and click latency, and c16/c32 concurrent throughput across full stack, per-PR ablations, and baseline."
+      caption="Leave-one-out latency and burst throughput isolation across 2 rotated rounds (14 Chromium 156 builds)."
+      width={1360}
+      height={640}
+    />
+  </Tab>
+  <Tab value="Memory, Tokens & Security Ablation">
+    <Figure
+      src="/media/benchmarks/02-memory-tokens-security.png"
+      alt="Leave-one-out ablation comparing daemon peak PSS, page V8 JS heap delta, dense 2,000-row snapshot wire tokens with recall, and hidden prompt-injection canary exposure."
+      caption="Leave-one-out daemon Peak PSS, V8 JS heap churn, 2,000-row dense snapshot compression, and hidden canary filtering."
+      width={1360}
+      height={600}
+    />
+  </Tab>
+</Tabs>
+
+## Ecosystem landscape and tool chooser [#ecosystem-landscape-and-tool-chooser]
+
+Tools in this space fall into three runtime models: **signed-in extension bridges** operating inside your daily browser, **dual-mode or headless CDP engines** geared toward isolated profiles or DevTools profiling, and **model-coupled or cloud runners** that bundle an LLM loop.
 
 <Figure
-  src="/media/benchmarks/02-memory-tokens-security.png"
-  alt="Leave-one-out ablation comparing daemon peak PSS, page V8 JS heap delta, dense 2,000-row snapshot wire tokens with recall, and hidden prompt-injection canary exposure."
-  caption="Memory footprint (Linux smaps_rollup PSS & V8 JS heap delta), 2,000-row dense snapshot compression, and hidden canary filtering."
+  src="/media/diagrams/comparison-tool-chooser.png"
+  alt="12-tool ecosystem map across Signed-In Extension Bridges, Dual-Mode CDP Engines, and Model-Coupled Runners, paired with an 8-card task selection guide."
+  caption="Ecosystem map of 12 browser automation tools (grouped by runtime model) and scenario-based selection triggers."
   width={1360}
-  height={600}
+  height={860}
 />
 
-## Overview of all tools
+<Callout type="info" title="Extension store updates and daemon lifecycle">
+  oh-my-webbridge distributes updates for the browser extension through both the Chrome Web Store
+  and Firefox Add-ons, while the `omw` Go daemon (`8.34 MiB` binary) installs and updates
+  independently via `install.sh`, `install.ps1`, or `omw update`. See [Getting
+  started](./getting-started.mdx#install-the-extension).
+</Callout>
 
-| Tool (version checked)                                                                                                                                  | Browsers and platforms                                                                                         | Signed-in state and scope                                                                        | How agents call it                                                       | Notes and limits                                                                                                 |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| oh-my-webbridge (`0.2.0`)                                                                                                                               | Chrome and Firefox (no Edge), macOS, Linux and Windows                                                         | Reuses your signed-in browser; limited to session tabs and borrowed tabs; sessions share cookies | CLI, Node SDK, agent skill (no MCP)                                      | Visible on-page activity markers, built-in ad blocking, no telemetry, up to 1 Chrome and 1 Firefox connection    |
-| [Kimi browser extension](https://www.kimi.com/products/kimi-webbridge) (`2.0.34 / 2.0.33`)                                                              | Chrome and Edge, supports Windows                                                                              | Reuses your signed-in browser; one tab group per session; sessions share cookies                 | Agent skill, side panel with built-in Kimi model                         | Side panel brings its own model; local requests carry no credentials                                             |
-| [Browser MCP](https://github.com/BrowserMCP/mcp) ([2.4.0](https://www.npmjs.com/package/@browsermcp/mcp))                                               | Chromium-based browsers (Chrome, Edge)                                                                         | Reuses your signed-in browser; one tab group per AI application                                  | MCP server                                                               | One instance connects up to 8 browser profiles at once; Chrome Web Store build includes analytics                |
-| [Playwright MCP](https://github.com/microsoft/playwright-mcp) ([0.0.85](https://github.com/microsoft/playwright-mcp/releases))                          | Own browser (includes Firefox and headless); `--extension` connects signed-in Chrome or Edge; supports Windows | Supports isolated cookies; extension mode is limited to the client's tab group                   | MCP server                                                               | Covers both extension and headless use; full feature set (mocking, PDF, traces)                                  |
-| [Playwriter](https://github.com/remorses/playwriter) ([0.10.0](https://github.com/remorses/playwriter/releases))                                        | Chrome, supports WSL                                                                                           | Reuses tabs where you turn on the extension; all sessions share those tabs                       | CLI, MCP server, Node library                                            | Runs the full Playwright API directly on signed-in tabs                                                          |
-| [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp) ([1.13.0](https://github.com/ChromeDevTools/chrome-devtools-mcp/releases)) | Own Chrome, or connects to signed-in Chrome; supports Windows                                                  | Isolated cookies in standalone mode; connect mode reaches every window of the profile            | MCP server, CLI                                                          | Focused on performance traces, Lighthouse, heap snapshots and network mocking; sends usage statistics by default |
-| [agent-browser](https://github.com/vercel-labs/agent-browser) ([0.42.0](https://github.com/vercel-labs/agent-browser/releases))                         | Own headless/headed browser, or connects to signed-in Chrome; supports Windows                                 | Separate cookies per session; connect mode reaches the whole browser (supports pinning one tab)  | CLI, MCP server, agent skill                                             | Broadest feature coverage (downloads, mocking, video recording, profiling)                                       |
-| [PinchTab](https://github.com/pinchtab/pinchtab) ([0.15.2](https://github.com/pinchtab/pinchtab/releases))                                              | Own Chrome instances (including headless), optional attach to signed-in Chrome; limited Windows support        | Separate cookies per instance; attach mode reaches the whole browser                             | CLI, MCP server, HTTP API                                                | Suited to isolated multi-instance or headless batch runs                                                         |
-| [OpenCLI](https://github.com/jackwener/OpenCLI) ([2.0.3](https://github.com/jackwener/OpenCLI/releases))                                                | Chrome; desktop app supports Windows                                                                           | Reuses signed-in Chrome; separated into tab groups per session                                   | CLI                                                                      | Ships data adapters for 100+ popular sites; uses no local token                                                  |
-| [Claude in Chrome](https://code.claude.com/docs/en/chrome) (requires Claude Code 1.0.36+)                                                               | Chrome, supports Windows                                                                                       | Reuses signed-in Chrome; one tab group per conversation                                          | Side panel with built-in Claude model; connects to Claude Code / Desktop | Requires a paid Claude plan; pauses for logins and CAPTCHAs                                                      |
-| [browser-use](https://github.com/browser-use/browser-use) ([1.0.2](https://pypi.org/project/browser-use/1.0.2/))                                        | Cloud browser by default; also supports local Chromium or signed-in Chrome                                     | Reaches the whole browser when connected locally                                                 | Python library, CLI                                                      | Includes agent orchestration using the model you configure                                                       |
-| [Stagehand](https://github.com/browserbase/stagehand) ([4.4.0](https://www.npmjs.com/package/@browserbasehq/stagehand))                                 | Local Chrome or Browserbase cloud browser                                                                      | Own isolated browser environment                                                                 | TS / Python / Go SDK, CLI, hosted MCP                                    | Embeds AI steps (`act`, `observe`, `extract`) in scripts                                                         |
+## Core capabilities of the six closest tools [#core-capabilities-of-the-six-closest-tools]
 
-## Core capabilities of the six closest tools
+Capabilities below are verified directly against documentation, releases, and source trees across oh-my-webbridge and its five closest CLI/MCP peers.
 
-Icons: ✅ full support or stronger capability, ⚠️ partial support or extra setup needed, ❌ unsupported or clear gap. Entries follow each project's documentation or source code; capabilities reached only by running arbitrary code count as ❌.
+<Figure
+  src="/media/diagrams/comparison-capability-matrix.png"
+  alt="21-row grouped capability matrix comparing oh-my-webbridge, Kimi WebBridge, Browser MCP, Playwright MCP, Chrome DevTools MCP, and agent-browser across signed-in scope, platform support, interfaces, and browser actions."
+  caption="Grouped capability comparison across the six closest tools: signed-in safety, platform coverage, agent call surfaces, and browser primitives."
+  width={1360}
+  height={920}
+/>
 
-| Capability                                            | oh-my-webbridge                        | Kimi                                            | Browser MCP                            | Playwright MCP                                               | Chrome DevTools MCP                       | agent-browser                                                       |
-| ----------------------------------------------------- | -------------------------------------- | ----------------------------------------------- | -------------------------------------- | ------------------------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------- |
-| Reuses existing signed-in browser state               | ✅ By default                          | ✅ By default                                   | ✅ By default                          | ⚠️ Extension + `--extension`                                 | ⚠️ Remote debugging + `--autoConnect`     | ⚠️ Remote debugging or profile copy                                 |
-| Can attach to existing browser tabs                   | ✅                                     | ✅                                              | ✅                                     | ⚠️ `--extension` + select or drag into group                 | ⚠️ Remote debugging (takes whole profile) | ⚠️ Remote debugging (takes whole browser)                           |
-| Scoped to specific tabs (does not take whole browser) | ✅ Session and borrowed tabs only      | ✅ Session and borrowed tabs only               | ✅ Tab group and selected tabs only    | ✅ Client tab group only (extension mode)                    | ❌ Takes all windows of the profile       | ⚠️ Whole browser by default (`--pin-tab` pins one tab)              |
-| No extra browser or engine download                   | ✅                                     | ✅                                              | ✅                                     | ⚠️ Uses system Chrome by default; downloads Firefox / WebKit | ✅                                        | ⚠️ Downloads Chrome for Testing by default (skipped when attaching) |
-| No supply-chain lock-in \*                            | ✅                                     | ⚠️ Side panel tied to Kimi account              | ✅                                     | ✅                                                           | ✅                                        | ✅                                                                  |
-| No extra features (such as side-panel chat)           | ✅ None                                | ❌ Built-in side-panel chat                     | ✅ None                                | ✅ None                                                      | ✅ None                                   | ✅ None                                                             |
-| Local access control                                  | ✅ Bearer token + Origin / Host checks | ❌ Local requests carry no credentials          | ✅ Local token + 6-digit pairing code  | ✅ Connect-page approval or token                            | ✅ Remote debugging prompt approval       | ✅ Per-session socket (owner-readable only)                         |
-| No default telemetry                                  | ✅ None                                | ❌ Reports calls and session names (no opt-out) | ❌ Analytics in Chrome Web Store build | ✅ None                                                      | ⚠️ On by default (can turn off)           | ✅ None                                                             |
-| Ad and tracker blocking                               | ✅ Built in, on by default             | ❌                                              | ❌                                     | ❌                                                           | ❌                                        | ❌                                                                  |
-| Chrome                                                | ✅                                     | ✅                                              | ✅                                     | ✅                                                           | ✅                                        | ✅                                                                  |
-| Firefox                                               | ✅ Reuses signed-in state              | ❌                                              | ❌                                     | ⚠️ Non-extension mode only                                   | ❌                                        | ⚠️ Needs Firefox 150+ (separate temp profile)                       |
-| Edge                                                  | ❌                                     | ✅                                              | ✅                                     | ⚠️ Extension mode only                                       | ❌                                        | ❌                                                                  |
-| Windows                                               | ✅                                     | ✅                                              | ✅                                     | ✅                                                           | ✅                                        | ✅                                                                  |
-| Direct CLI / agent skill calls                        | ✅ CLI / Node SDK / agent skill        | ✅ CLI / agent skill                            | ❌ MCP only                            | ⚠️ MCP only (CLI requires `playwright-cli`)                  | ✅ CLI + MCP                              | ✅ CLI / agent skill + MCP                                          |
-| MCP server                                            | ❌                                     | ❌ Community wrappers only                      | ✅                                     | ✅                                                           | ✅                                        | ✅                                                                  |
-| Headless / CI execution                               | ❌                                     | ❌                                              | ❌                                     | ✅                                                           | ✅                                        | ✅                                                                  |
-| Separate cookies per session                          | ❌ Shared browser profile              | ❌ Shared browser profile                       | ⚠️ Up to 8 separate profiles at once   | ✅ With `--isolated`                                         | ✅ With `isolatedContext`                 | ✅ Separate profile and cookies per session                         |
-| Screenshot                                            | ✅                                     | ✅                                              | ✅                                     | ✅                                                           | ✅                                        | ✅                                                                  |
-| PDF export                                            | ⚠️ Chrome only                         | ✅                                              | ❌                                     | ⚠️ With `--caps pdf`                                         | ❌                                        | ✅                                                                  |
-| Network requests                                      | ✅                                     | ✅                                              | ✅                                     | ✅                                                           | ✅                                        | ✅                                                                  |
-| Network mocking                                       | ❌                                     | ❌                                              | ❌                                     | ⚠️ With `--caps network`                                     | ⚠️ With `--categoryNetworkMocks`          | ✅                                                                  |
-| Console messages                                      | ⚠️ Chrome only                         | ❌                                              | ✅                                     | ✅                                                           | ✅                                        | ✅                                                                  |
-| Cookies and web storage                               | ✅                                     | ❌                                              | ❌                                     | ⚠️ With `--caps storage`                                     | ❌                                        | ✅                                                                  |
-| Downloads                                             | ✅                                     | ❌                                              | ❌                                     | ❌                                                           | ❌                                        | ✅                                                                  |
-| Device and network emulation                          | ⚠️ Chrome only                         | ❌                                              | ❌                                     | ⚠️ Media, viewport and offline                               | ✅                                        | ✅                                                                  |
-| Traces and profiling                                  | ❌                                     | ❌                                              | ❌                                     | ⚠️ With `--caps devtools`                                    | ✅ Traces, Lighthouse, heap snapshots     | ✅ `trace` / `profiler` / `record`                                  |
-| Raw CDP                                               | ⚠️ Chrome only                         | ✅                                              | ⚠️ With `--caps cdp`                   | ❌                                                           | ❌                                        | ✅ Prints the CDP URL                                               |
+- **No supply-chain lock-in**: not tied to a specific browser vendor or AI harness tool; commands work from shell skills, `omw call`, Node SDK scripts, or any HTTP client with the local bearer token.
+- **Arbitrary code boundary**: capabilities marked unsupported above reflect native protocol primitives rather than workarounds achieved by evaluating raw JavaScript in the page.
 
-\* No supply-chain lock-in: not tied to a specific browser or any AI harness tool.
+## Access, isolation and local security [#access-isolation-and-local-security]
 
-## Access to a signed-in browser
+A tool reaches a signed-in browser in one of two ways: **extension APIs** drive selected tabs without special startup flags, whereas **remote debugging** exposes browser-wide targets. Since Chrome 144, enabling debugging on a running browser requires `chrome://inspect/#remote-debugging` confirmation, while `--remote-debugging-port` requires a non-default profile directory ([remote debugging changes](https://developer.chrome.com/blog/remote-debugging-port)).
 
-A tool reaches the browser you use in one of two ways. An extension drives tabs through browser APIs and needs no browser flag. Remote debugging gives the client the whole browser. Chrome 144 and later turn it on for the running browser from `chrome://inspect/#remote-debugging` and ask you to allow the connection. The `--remote-debugging-port` switch requires a profile directory other than the default one ([remote debugging changes](https://developer.chrome.com/blog/remote-debugging-port)).
+<Figure
+  src="/media/diagrams/comparison-access-isolation.png"
+  alt="Architecture and security boundary comparison dividing Extension-Scoped Bridges from Remote Debugging whole-browser tools, listing mechanism, scope, visibility marks, and localhost authentication."
+  caption="Signed-in access mechanisms, tab scoping, visible on-page marks, and localhost authentication boundaries across 11 tools."
+  width={1360}
+  height={820}
+/>
 
-| Tool                              | Mechanism                                                                         | Setup                                                                                | What the agent can reach                                                                                          |
-| --------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| oh-my-webbridge                   | Extension: `chrome.debugger` in Chrome, WebExtension APIs in Firefox              | Install the extension and enter the code from `omw pair` once                        | Tabs that its sessions open, and the active tab that `find_tab` borrows                                           |
-| Kimi browser extension            | Extension with `chrome.debugger`                                                  | Install the daemon and the extension                                                 | Tabs that its sessions open, and the active tab that `find_tab` borrows                                           |
-| Browser MCP                       | Extension with `chrome.debugger`, attached only to tabs that an agent uses        | Install the extension and the MCP server, compare a six-digit code once and allow it | Tabs that the agent opens, your tabs that it selects with `tab select`, and tabs that you drag into its tab group |
-| Playwright MCP with `--extension` | Extension relay                                                                   | Approve each connection on the connect page, or set `PLAYWRIGHT_MCP_EXTENSION_TOKEN` | Tabs in the tab group of the MCP client                                                                           |
-| Playwriter                        | Extension relay                                                                   | Click the extension icon on each tab to control                                      | Every tab with the extension turned on, from every session                                                        |
-| OpenCLI                           | Extension with the `debugger` permission                                          | Install the extension                                                                | Tabs in its own tab groups, and tabs that a session binds                                                         |
-| Claude in Chrome                  | Extension with the `debugger` permission                                          | Install the extension and sign in with a paid Claude plan                            | Tabs in the tab group of the conversation, and tabs that you add to it                                            |
-| Chrome DevTools MCP               | Remote debugging: `--autoConnect` (Chrome 144+), `--browserUrl` or `--wsEndpoint` | Turn on remote debugging and allow the connection                                    | Every window of the profile                                                                                       |
-| agent-browser                     | Remote debugging: `--auto-connect` or `--cdp`                                     | Turn on remote debugging and allow the connection                                    | The whole browser; `--pin-tab` binds a session to one tab                                                         |
-| PinchTab                          | Remote debugging through `POST /instances/attach`, off by default                 | Turn on attach in the configuration and start Chrome with remote debugging           | The whole browser                                                                                                 |
-| browser-use                       | Remote debugging                                                                  | Turn on remote debugging at `chrome://inspect/#remote-debugging`                     | The whole browser                                                                                                 |
+## Sources [#sources]
 
-## Tasks, visibility and local access
-
-| Tool                   | Unit of a task                                                             | Visible marks                                                                              | Local access control                                                                                                                     |
-| ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| oh-my-webbridge        | Named session with its own tabs and tab group, in the shared profile       | Session chip, agent pointer and focus frame on the page; amber pointer on the toolbar icon | Bearer token that `omw connection` prints; the extension gets it by pairing. Requests with a web `Origin` or another `Host` are rejected |
-| Kimi browser extension | Named session with its own tab group, in the shared profile                | Not documented                                                                             | The requests in its agent guide carry no credentials                                                                                     |
-| Browser MCP            | One tab group for each AI application                                      | Chrome's debugging bar; tab count on the toolbar icon                                      | Token in `~/.browsermcp/daemon.json`; signed pairing with the extension                                                                  |
-| Playwright MCP         | One tab group for each MCP client                                          | Tab group named after the client; a status page lists the connected clients                | Approval on the connect page, or the extension token                                                                                     |
-| Playwriter             | Numbered session that keeps its own variables; all sessions share the tabs | Chrome's automation bar; green extension icon                                              | Origin check for the extension; a token for remote access only                                                                           |
-| OpenCLI                | `--session` name that holds a tab lease                                    | Not documented                                                                             | Its documentation states that it uses no tokens                                                                                          |
-| Claude in Chrome       | Tab group for each Claude Code session                                     | Works in the visible window and pauses for logins and CAPTCHAs                             | claude.ai sign-in in the extension and in Claude Code                                                                                    |
-| Chrome DevTools MCP    | One server for each conversation; `isolatedContext` separates cookies      | Not documented                                                                             | Chrome's remote debugging approval                                                                                                       |
-| agent-browser          | Session with its own daemon, browser and cookies                           | Not documented                                                                             | A socket for each session; its settings file must be readable by the owner only                                                          |
-| PinchTab               | Instance: one Chrome process with one profile                              | Not documented                                                                             | Bearer token                                                                                                                             |
-
-## When another tool fits better
-
-- **The agent calls tools only through MCP.** Playwright MCP, Browser MCP, Chrome DevTools MCP, agent-browser, PinchTab and Playwriter run as MCP servers. oh-my-webbridge has no MCP server; an agent runs `omw call` as its skill describes.
-- **Windows.** The Kimi browser extension, Playwright MCP, Chrome DevTools MCP, agent-browser, Claude in Chrome and the OpenCLI desktop app support Windows. Playwriter supports WSL, and PinchTab publishes Windows binaries with limited support. oh-my-webbridge runs on macOS, Linux and Windows.
-- **Microsoft Edge.** The Kimi browser extension, Browser MCP and Playwright MCP with `--extension` work in Edge. oh-my-webbridge supports Chrome and Firefox.
-- **Installation from an extension store.** oh-my-webbridge is available from the Chrome Web Store and Firefox Add-ons. Both stores update the browser extension. Install and update the daemon separately. See [Getting started](./getting-started.mdx#install-the-extension).
-- **Several browser profiles at once.** One Browser MCP daemon connects up to 8 browsers or Chrome profiles. The oh-my-webbridge daemon accepts one Chrome connection and one Firefox connection.
-- **A separate cookie store for each task.** agent-browser sessions, PinchTab profiles, `--isolated` and `isolatedContext` in Playwright MCP, and `isolatedContext` in Chrome DevTools MCP keep cookies apart. All sessions of oh-my-webbridge share the browser profile.
-- **No desktop browser**, for example in CI. agent-browser, Playwright MCP, Chrome DevTools MCP and PinchTab start their own browser, headless when needed. oh-my-webbridge needs a running Chrome or Firefox with its extension.
-- **Performance, memory and network debugging.** Chrome DevTools MCP records performance traces, runs Lighthouse and reads heap snapshots. Playwright MCP, Chrome DevTools MCP and agent-browser mock network responses.
-- **The full Playwright API on your signed-in tabs.** Playwriter runs Playwright code on the tabs on which you turn its extension on.
-- **Ready-made commands for popular sites.** OpenCLI ships adapters that return structured data from more than 100 sites.
-- **A model in the tool.** Claude in Chrome and the Kimi side panel run a task with their own model. browser-use runs a task with a model that you configure, and Stagehand adds AI steps (`act`, `observe`, `extract`) to a script. oh-my-webbridge carries out the commands of the agent you use and contains no model.
-
-## Sources
-
-- Kimi browser extension: [product page](https://www.kimi.com/products/kimi-webbridge), [install script](https://cdn.kimi.com/webbridge/install.sh), [release list](https://cdn.kimi.com/webbridge/latest/version.json), the agent guide that `kimi-webbridge install-skill` writes, and the manifest of extension 2.0.33 from the Chrome Web Store.
-- Browser MCP: [server README](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/README.md), [tool definition](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/src/tools/browser.ts), [commands](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/src/commands/commands.ts), [contributing guide](https://github.com/BrowserMCP/mcp/blob/main/CONTRIBUTING.md), [usage](https://browsermcp.io/docs/usage), [how it works](https://browsermcp.io/docs/how-it-works).
-- Playwright MCP: [README](https://github.com/microsoft/playwright-mcp/blob/main/README.md), [extension README](https://github.com/microsoft/playwright/blob/main/packages/extension/README.md).
-- Playwriter: [README](https://github.com/remorses/playwriter/blob/main/README.md), [sessions](https://playwriter.dev/docs/sessions).
-- Chrome DevTools MCP: [README](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/README.md), [configuration](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/configuration.md), [advanced usage](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/advanced-usage.md), [tool reference](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md).
-- agent-browser: [README](https://github.com/vercel-labs/agent-browser/blob/main/README.md), [commands](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/commands.mdx), [CDP mode](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/cdp-mode.mdx), [sessions](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/sessions.mdx).
-- PinchTab: [README](https://github.com/pinchtab/pinchtab/blob/main/README.md), [attach Chrome](https://github.com/pinchtab/pinchtab/blob/main/docs/guides/attach-chrome.md), [security](https://github.com/pinchtab/pinchtab/blob/main/docs/guides/security.md).
-- OpenCLI: [README](https://github.com/jackwener/OpenCLI/blob/main/README.md), [Browser Bridge](https://github.com/jackwener/OpenCLI/blob/main/docs/guide/browser-bridge.md).
-- Claude in Chrome: [Claude Code documentation](https://code.claude.com/docs/en/chrome), [getting started](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome).
-- browser-use: [README](https://github.com/browser-use/browser-use/blob/main/README.md). Stagehand: [README](https://github.com/browserbase/stagehand/blob/main/README.md).
+- **oh-my-webbridge (`0.6.0`)**: [release notes](./reference/cli.mdx), [benchmark suite](https://github.com/oh-my-webbridge/oh-my-webbridge/tree/main/benchmarks), and CI artifact commit `45c0ef5`.
+- **Kimi browser extension (`2.0.34 / 2.0.33`, CI `2.0.40 / 2.0.39`)**: [product page](https://www.kimi.com/products/kimi-webbridge), [install script](https://cdn.kimi.com/webbridge/install.sh), [release list](https://cdn.kimi.com/webbridge/latest/version.json), the agent guide written by `kimi-webbridge install-skill`, and the Chrome Web Store manifest.
+- **Browser MCP (`2.4.0`)**: [server README](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/README.md), [tool definition](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/src/tools/browser.ts), [commands](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/src/commands/commands.ts), [usage](https://browsermcp.io/docs/usage), and [how it works](https://browsermcp.io/docs/how-it-works).
+- **Playwright MCP (`0.0.85`)**: [README](https://github.com/microsoft/playwright-mcp/blob/main/README.md) and [extension README](https://github.com/microsoft/playwright/blob/main/packages/extension/README.md).
+- **Playwriter (`0.10.0`)**: [README](https://github.com/remorses/playwriter/blob/main/README.md) and [sessions](https://playwriter.dev/docs/sessions).
+- **Chrome DevTools MCP (`1.13.0`)**: [README](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/README.md), [configuration](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/configuration.md), [advanced usage](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/advanced-usage.md), and [tool reference](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md).
+- **agent-browser (`0.42.0`)**: [README](https://github.com/vercel-labs/agent-browser/blob/main/README.md), [commands](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/commands.mdx), [CDP mode](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/cdp-mode.mdx), and [sessions](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/sessions.mdx).
+- **PinchTab (`0.15.2`)**: [README](https://github.com/pinchtab/pinchtab/blob/main/README.md), [attach Chrome](https://github.com/pinchtab/pinchtab/blob/main/docs/guides/attach-chrome.md), and [security](https://github.com/pinchtab/pinchtab/blob/main/docs/guides/security.md).
+- **OpenCLI (`2.0.3`)**: [README](https://github.com/jackwener/OpenCLI/blob/main/README.md) and [Browser Bridge](https://github.com/jackwener/OpenCLI/blob/main/docs/guide/browser-bridge.md).
+- **OpenCode Browse & open-browser-use**: [anomalyco/browse](https://github.com/anomalyco/browse) and [open-browser-use](https://github.com/open-browser-use/open-browser-use).
+- **Claude in Chrome (`Claude Code 1.0.36+`)**: [Claude Code documentation](https://code.claude.com/docs/en/chrome) and [getting started](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome).
+- **browser-use (`1.0.2`) & Stagehand (`4.4.0`)**: [browser-use README](https://github.com/browser-use/browser-use/blob/main/README.md) and [Stagehand README](https://github.com/browserbase/stagehand/blob/main/README.md).

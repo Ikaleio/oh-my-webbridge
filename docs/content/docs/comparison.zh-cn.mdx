@@ -1,148 +1,130 @@
 ---
 title: 与其他工具比较
 icon: Scale
-description: oh-my-webbridge 与其他让 Agent 使用浏览器的工具有哪些差异，以及哪些任务更适合用其他工具。
+description: oh-my-webbridge 与其他让 Agent 使用浏览器的工具有哪些差异，以及 v0.6.0 Track A 实测数据与选型说明。
 ---
 
 {/* Generated from comparison.zh-tw.mdx by scripts/i18n.mjs. Edit the zh-TW page instead. */}
 
-本页比较 oh-my-webbridge 0.2.0 与其他让 Agent 使用浏览器的工具。内容取自各项目的文档、发布页面与源代码，读取日期为 2026 年 11 月 12 日，版本以第一张表为准。“文档未说明”表示该项目的文档没有提到。发现错误或新版本时，请开一个 [GitHub issue](https://github.com/oh-my-webbridge/oh-my-webbridge/issues)。要搬移现有设置，请见[迁移到 oh-my-webbridge](./migration.mdx)。
+本页比较 oh-my-webbridge `0.6.0` 与其他让 Agent 使用浏览器的工具。性能数据来自 GitHub Actions 上的 Chrome for Testing `158.0.8127.107` 实测（Linux 4-vCPU、3 轮顺序轮转的新浏览器实例，commit `45c0ef5`）。功能与架构项目取自各项目的公开文档、发布页面与源代码；只能靠在页面运行任意代码绕过的功能记为不支持。发现错误或新版本时，请开一个 [GitHub issue](https://github.com/oh-my-webbridge/oh-my-webbridge/issues)。要搬移现有设置，请见[迁移到 oh-my-webbridge](./migration.mdx)。
+
+<Cards>
+  <Card title="默认重用且仅限会话标签页" href="#access-isolation-and-local-security">
+    直接通过 Chrome（`chrome.debugger`）与 Firefox（WebExtension
+    API）驱动标签页，无须启动独立调试浏览器，并将操作严格隔离在会话与借用标签页内。
+  </Card>
+  <Card title="1.97 ms Eval · 1,055 req/s c16" href="#performance-and-ablation-benchmarks">
+    在 Track A Agent Bridge 实测中领先延迟与并发吞吐，Bridge 进程峰值 PSS 仅 18.3
+    MiB，且不带固定计时等待开销。
+  </Card>
+  <Card title="100% 召回率 · 0% 陷阱外泄" href="#performance-and-ablation-benchmarks">
+    将 2,000 列稠密网页快照压缩为 36,443 wire tokens 同时维持 100% 召回率，并在 `read_page` 与
+    `snapshot` 中完全过滤隐藏的 CSS/ARIA 提示词注入陷阱。
+  </Card>
+  <Card title="何时改用其他工具" href="#ecosystem-landscape-and-tool-chooser">
+    需要纯 MCP 服务器界面、Playwright/DevTools 性能追踪、按会话隔离的无头 Cookie、Edge
+    支持或工具内置模型时，依对应场景选择合适工具。
+  </Card>
+</Cards>
 
 ## 性能与消融基准测试 [#performance-and-ablation-benchmarks]
+
+基准测试依运行界面分为三条轨道，避免把 Agent Bridge（Track A）与裸引擎程序库（Track B）或云端/登录相依的兼容层（Track C）混为一谈。各项目默认内置的动作稳定等待（如 `playwright-mcp` 默认 `500 ms` `--timeout-settle`、`chrome-devtools-mcp` `100 ms` 导航检查、`kimi-webbridge` 与 `opencode-browse` 约 `1,000 ms` 点击稳定等待）皆维持原样实测。
+
+<Figure
+  src="/media/diagrams/comparison-track-a-metrics.png"
+  alt="Track A 四面板基准对比图：对比 oh-my-webbridge、open-browser-use、kimi-webbridge、agent-browser、opencode-browse、chrome-devtools-mcp 与 playwright-mcp 的延迟、并发吞吐、内存占用与注入防御率。"
+  caption="Track A Agent Bridge 在 Chrome 158（v0.6.0，3 轮轮转，N=120 汇总 eval）的实测：动作延迟、c1–c32 并发扩展、Linux smaps_rollup 内存与防注入隔离。"
+  width={1360}
+  height={840}
+/>
 
 <Figure
   src="/media/benchmarks/03-layer-waterfall-summary.png"
   alt="OMW Bridge 从 Raw CDP、MV3 debugger 到完整链路的延迟拆解，以及新版在延迟、吞吐量、内存、Snapshot Token 与隐藏陷阱过滤上的实测提升。"
-  caption="端对端 eval 分层开销（L0 → L1 → L2）与最新性能及安全性改进的实测总览。"
+  caption="端对端 eval 分层开销（L0 Raw CDP → L1 MV3 debugger → L2 Go daemon + omw.v2 通道）与 PR #99–#104 实测改进总览。"
   width={1360}
   height={520}
 />
 
-<Figure
-  src="/media/benchmarks/01-latency-throughput.png"
-  alt="逐项消融测试对比 eval 延迟、表单填写点击延迟，以及 c16 与 c32 并发吞吐量。"
-  caption="2 轮顺序轮转（14 次 Chromium 156 实测）的 Leave-One-Out 延迟与并发吞吐对比。"
-  width={1360}
-  height={640}
-/>
+<Tabs items={["延迟与吞吐消融", "内存、Token 与安全消融"]}>
+  <Tab value="延迟与吞吐消融">
+    <Figure
+      src="/media/benchmarks/01-latency-throughput.png"
+      alt="逐项消融测试对比 eval 延迟、表单填写点击延迟，以及 c16 与 c32 并发吞吐量。"
+      caption="2 轮顺序轮转（14 次 Chromium 156 实测）的 Leave-One-Out 延迟与并发吞吐对比。"
+      width={1360}
+      height={640}
+    />
+  </Tab>
+  <Tab value="内存、Token 与安全消融">
+    <Figure
+      src="/media/benchmarks/02-memory-tokens-security.png"
+      alt="逐项消融测试对比 daemon 峰值 PSS、页面 V8 JS 堆积变化、2,000 列稠密快照 Token 与召回率，以及隐藏提示词注入外泄率。"
+      caption="内存占用（Linux smaps_rollup PSS 与 V8 JS 堆积增量）、2,000 列稠密快照压缩与隐藏陷阱过滤实测。"
+      width={1360}
+      height={600}
+    />
+  </Tab>
+</Tabs>
+
+## 工具生态定位与选型指南 [#ecosystem-landscape-and-tool-chooser]
+
+现有工具大致分为三类运行架构：在日常桌面浏览器内运行的**已登录扩展程序桥接**、主打独立个人资料或调试追踪的**双模与无头 CDP 引擎**，以及将模型循环包在工具内的**模型绑定或云端运行器**。
 
 <Figure
-  src="/media/benchmarks/02-memory-tokens-security.png"
-  alt="逐项消融测试对比 daemon 峰值 PSS、页面 V8 JS 堆积变化、2,000 列稠密快照 Token 与召回率，以及隐藏提示词注入外泄率。"
-  caption="内存占用（Linux smaps_rollup PSS 与 V8 JS 堆积增量）、2,000 列稠密快照压缩与隐藏陷阱过滤实测。"
+  src="/media/diagrams/comparison-tool-chooser.png"
+  alt="12 款浏览器自动化工具的三轨生态全览图与 8 种常见开发情境选型指引。"
+  caption="12 款比较工具的架构分群与依任务需求的快速选型对照。"
   width={1360}
-  height={600}
+  height={860}
 />
 
-## 全部工具定位比较 [#overview-of-all-tools]
+<Callout type="info" title="扩展程序商店与本机 Daemon 更新">
+  oh-my-webbridge 已在 Chrome 在线应用程序商店与 Firefox
+  附加组件商店上架，扩展程序会随商店自动更新；`omw` Go daemon（`8.34 MiB` 可执行文件）则需通过
+  `install.sh`、`install.ps1` 或 `omw update`
+  独立更新。详见[开始使用](./getting-started.mdx#install-the-extension)。
+</Callout>
 
-| 工具（核对版本）                                                                                                                                        | 支持的浏览器与平台                                                                          | 登录状态与操作范围                                                  | 调用方式                                           | 主要特点或限制                                                              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------- |
-| oh-my-webbridge (`0.2.0`)                                                                                                                               | Chrome、Firefox（不支持 Edge），支持 macOS、Linux 与 Windows                                | 重用已登录浏览器，仅限会话标签页与借用的标签页，会话共用 Cookie     | CLI、Node SDK、Agent 技能（无 MCP）                | 页面有明确操作提示，内置广告拦截，无遥测，最多连 1 个 Chrome + 1 个 Firefox |
-| [Kimi 浏览器扩展程序](https://www.kimi.com/products/kimi-webbridge) (`2.0.34 / 2.0.33`)                                                                 | Chrome、Edge，支持 Windows                                                                  | 重用已登录浏览器，依会话分标签页分组，共用 Cookie                   | Agent 技能、内置 Kimi 模型的侧边栏                 | 侧边栏内置模型，本机请求不带凭证                                            |
-| [Browser MCP](https://github.com/BrowserMCP/mcp) ([2.4.0](https://www.npmjs.com/package/@browsermcp/mcp))                                               | Chromium 系（含 Chrome、Edge）                                                              | 重用已登录浏览器，依 AI 应用程序分标签页分组                        | MCP 服务器                                         | 单一实例最多同时连 8 个浏览器个人资料，商店版含使用分析                     |
-| [Playwright MCP](https://github.com/microsoft/playwright-mcp) ([0.0.85](https://github.com/microsoft/playwright-mcp/releases))                          | 独立浏览器（含 Firefox、无头模式），加 `--extension` 可连已登录 Chrome / Edge，支持 Windows | 支持独立隔离 Cookie，扩展程序模式限客户端标签页分组                 | MCP 服务器                                         | 扩展程序与无头场景通吃，功能全面（支持 Mock、PDF、追踪）                    |
-| [Playwriter](https://github.com/remorses/playwriter) ([0.10.0](https://github.com/remorses/playwriter/releases))                                        | Chrome，支持 WSL                                                                            | 重用手动打开扩展程序的标签页，所有会话共用这些标签页                | CLI、MCP 服务器、Node 程序库                       | 可在已登录标签页上直接运行完整 Playwright API                               |
-| [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp) ([1.13.0](https://github.com/ChromeDevTools/chrome-devtools-mcp/releases)) | 独立 Chrome，或连接已登录 Chrome，支持 Windows                                              | 独立模式支持隔离 Cookie，连接模式可访问该个人资料的所有窗口         | MCP 服务器、CLI                                    | 强项是性能追踪、Lighthouse、堆积快照与网络 Mock，默认带使用统计             |
-| [agent-browser](https://github.com/vercel-labs/agent-browser) ([0.42.0](https://github.com/vercel-labs/agent-browser/releases))                         | 独立无头/有头浏览器，或连接已登录 Chrome，支持 Windows                                      | 每个会话独立 Cookie，连接模式可访问整个浏览器（支持绑定单一标签页） | CLI、MCP 服务器、Agent 技能                        | 功能涵盖最广（下载、Mock、屏幕录像、性能分析）                              |
-| [PinchTab](https://github.com/pinchtab/pinchtab) ([0.15.2](https://github.com/pinchtab/pinchtab/releases))                                              | 独立 Chrome 实例（含无头模式），可选连接已登录 Chrome，有限支持 Windows                     | 每个实例独立 Cookie，连接模式可访问整个浏览器                       | CLI、MCP 服务器、HTTP API                          | 适合多实例隔离或无头批量运行                                                |
-| [OpenCLI](https://github.com/jackwener/OpenCLI) ([2.0.3](https://github.com/jackwener/OpenCLI/releases))                                                | Chrome，桌面端支持 Windows                                                                  | 重用已登录 Chrome，依会话标签页分组隔离                             | CLI                                                | 内置 100+ 常用网站的现成数据转接器，本机不使用 token                        |
-| [Claude in Chrome](https://code.claude.com/docs/en/chrome)（需 Claude Code 1.0.36+）                                                                    | Chrome，支持 Windows                                                                        | 重用已登录 Chrome，依对话分标签页分组                               | 内置 Claude 模型侧边栏，连接 Claude Code / Desktop | 需付费 Claude 方案，遇登录与验证码会自动暂停                                |
-| [browser-use](https://github.com/browser-use/browser-use) ([1.0.2](https://pypi.org/project/browser-use/1.0.2/))                                        | 默认云端浏览器，也支持本机 Chromium 或已登录 Chrome                                         | 连接本机时可访问整个浏览器                                          | Python 程序库、CLI                                 | 内置 Agent 编排，接入你自己配置的模型                                       |
-| [Stagehand](https://github.com/browserbase/stagehand) ([4.4.0](https://www.npmjs.com/package/@browserbasehq/stagehand))                                 | 本机 Chrome 或 Browserbase 云端浏览器                                                       | 独立浏览器环境                                                      | TS / Python / Go SDK、CLI、托管 MCP                | 在脚本中嵌入 AI 步骤（`act`、`observe`、`extract`）                         |
+## 最接近的 6 款工具核心功能比较 [#core-capabilities-of-the-six-closest-tools]
 
-## 核心功能比较（最接近的 6 款工具） [#core-capabilities-of-the-six-closest-tools]
+下图依各项目的文档、发布页面与源代码，对 oh-my-webbridge 及 5 款最相近的 CLI/MCP 工具逐项核对 21 项核心功能。
 
-图标说明：✅ 完整支持或表现更好，⚠️ 部分支持或需额外配置，❌ 不支持或有明显不足。功能项以各项目文档或源代码为准，只能靠运行任意代码绕过实现的功能记为 ❌。
+<Figure
+  src="/media/diagrams/comparison-capability-matrix.png"
+  alt="6 款内核工具分组功能热力矩阵：涵盖已登录安全边界、平台与调用界面，以及网页动作与调试能力。"
+  caption="6 款最接近工具的分组内核能力矩阵：已登录范围与安全、支持平台与界面、网页操作与 DevTools 原语。"
+  width={1360}
+  height={920}
+/>
 
-| 功能                                       | oh-my-webbridge                      | Kimi                            | Browser MCP                    | Playwright MCP                                   | Chrome DevTools MCP                 | agent-browser                                            |
-| ------------------------------------------ | ------------------------------------ | ------------------------------- | ------------------------------ | ------------------------------------------------ | ----------------------------------- | -------------------------------------------------------- |
-| 支持重用浏览器已有登录状态                 | ✅ 默认重用                          | ✅ 默认重用                     | ✅ 默认重用                    | ⚠️ 需装扩展程序并加 `--extension`                | ⚠️ 需开远程调试并加 `--autoConnect` | ⚠️ 需开远程调试或复制个人资料                            |
-| 可接管浏览器已有标签页                     | ✅                                   | ✅                              | ✅                             | ⚠️ 需加 `--extension` 并手动勾选或拖入分组       | ⚠️ 需开远程调试（接管整个个人资料） | ⚠️ 需开远程调试（接管整个浏览器）                        |
-| 操作范围仅限指定标签页（不接管整个浏览器） | ✅ 仅限会话与借用标签页              | ✅ 仅限会话与借用标签页         | ✅ 仅限分组与选取标签页        | ✅ 扩展程序模式限客户端分组                      | ❌ 接管该个人资料的所有窗口         | ⚠️ 默认接管整个浏览器（可 `--pin-tab` 锁单页）           |
-| 不需要额外下载浏览器 / 内核                | ✅                                   | ✅                              | ✅                             | ⚠️ 默认用本机 Chrome，用 Firefox / WebKit 需下载 | ✅                                  | ⚠️ 默认需下载 Chrome for Testing（连已有 Chrome 可跳过） |
-| 无供应链锁定 \*                            | ✅                                   | ⚠️ 侧边栏绑定 Kimi 账号         | ✅                             | ✅                                               | ✅                                  | ✅                                                       |
-| 不含不必要功能（如侧边栏聊天）             | ✅ 无                                | ❌ 内置侧边栏聊天               | ✅ 无                          | ✅ 无                                            | ✅ 无                               | ✅ 无                                                    |
-| 本机访问验证                               | ✅ Bearer token + 校验 Origin / Host | ❌ 本机请求不带凭证             | ✅ 本机 token + 六位数配对码   | ✅ 连接页人工核准或 token                        | ✅ 远程调试弹窗核准                 | ✅ 每会话独立 socket（仅拥有者可读）                     |
-| 无默认遥测                                 | ✅ 无上报                            | ❌ 上报调用与会话名（无关闭项） | ❌ 商店版含分析                | ✅ 无上报                                        | ⚠️ 默认打开（可关闭）               | ✅ 无上报                                                |
-| 广告与追踪器拦截                           | ✅ 内置，默认打开                    | ❌                              | ❌                             | ❌                                               | ❌                                  | ❌                                                       |
-| Chrome                                     | ✅                                   | ✅                              | ✅                             | ✅                                               | ✅                                  | ✅                                                       |
-| Firefox                                    | ✅ 重用已登录状态                    | ❌                              | ❌                             | ⚠️ 仅非扩展程序模式                              | ❌                                  | ⚠️ 需 Firefox 150+（独立临时配置）                       |
-| Edge                                       | ❌                                   | ✅                              | ✅                             | ⚠️ 仅扩展程序模式                                | ❌                                  | ❌                                                       |
-| Windows                                    | ✅                                   | ✅                              | ✅                             | ✅                                               | ✅                                  | ✅                                                       |
-| 支持 CLI / 技能直接调用                    | ✅ CLI / Node SDK / 技能             | ✅ CLI / 技能                   | ❌ 仅 MCP                      | ⚠️ 仅 MCP（CLI 需另装 `playwright-cli`）         | ✅ CLI + MCP                        | ✅ CLI / 技能 + MCP                                      |
-| MCP 服务器                                 | ❌                                   | ❌ 仅有社区封装                 | ✅                             | ✅                                               | ✅                                  | ✅                                                       |
-| 无头模式 / CI 运行                         | ❌                                   | ❌                              | ❌                             | ✅                                               | ✅                                  | ✅                                                       |
-| 多个会话独立 Cookie 隔离                   | ❌ 共用同一个个人资料                | ❌ 共用同一个个人资料           | ⚠️ 最多同时连 8 个独立个人资料 | ✅ 支持 `--isolated`                             | ✅ 支持 `isolatedContext`           | ✅ 每会话独立个人资料与 Cookie                           |
-| 屏幕截图                                   | ✅                                   | ✅                              | ✅                             | ✅                                               | ✅                                  | ✅                                                       |
-| 导出 PDF                                   | ⚠️ 仅 Chrome                         | ✅                              | ❌                             | ⚠️ 需加 `--caps pdf`                             | ❌                                  | ✅                                                       |
-| 查看网络请求                               | ✅                                   | ✅                              | ✅                             | ✅                                               | ✅                                  | ✅                                                       |
-| 模拟网络响应（Mock）                       | ❌                                   | ❌                              | ❌                             | ⚠️ 需加 `--caps network`                         | ⚠️ 需加 `--categoryNetworkMocks`    | ✅                                                       |
-| 控制台日志                                 | ⚠️ 仅 Chrome                         | ❌                              | ✅                             | ✅                                               | ✅                                  | ✅                                                       |
-| Cookie 与本机保存空间                      | ✅                                   | ❌                              | ❌                             | ⚠️ 需加 `--caps storage`                         | ❌                                  | ✅                                                       |
-| 文件下载                                   | ✅                                   | ❌                              | ❌                             | ❌                                               | ❌                                  | ✅                                                       |
-| 设备与网络模拟                             | ⚠️ 仅 Chrome                         | ❌                              | ❌                             | ⚠️ 媒体、窗口与脱机                              | ✅                                  | ✅                                                       |
-| 性能追踪与分析                             | ❌                                   | ❌                              | ❌                             | ⚠️ 需加 `--caps devtools`                        | ✅ 追踪、Lighthouse、堆积快照       | ✅ `trace` / `profiler` / `record`                       |
-| 原始 CDP                                   | ⚠️ 仅 Chrome                         | ✅                              | ⚠️ 需加 `--caps cdp`           | ❌                                               | ❌                                  | ✅ 输出 CDP URL                                          |
+- **无供应链锁定**：不绑定特定浏览器厂商或特定 AI Harness；可通过 Agent 技能、`omw call`、Node SDK 或带本机 Bearer token 的 HTTP 客户端调用。
+- **任意代码边界**：仅枚举各工具的原生协议能力；必须在页面注入任意 JavaScript 才能绕过实现的功能一律标为不支持。
 
-\* 无供应链锁定：不绑定特定浏览器或任何 AI Harness 工具。
+## 已登录浏览器取用范围与本机安全边界 [#access-isolation-and-local-security]
 
-## 取用已登录的浏览器 [#access-to-a-signed-in-browser]
+工具取得你正在使用的浏览器登录状态主要分两条路：**扩展程序模式**通过浏览器 API 操作指定标签页，不需特殊启动旗标；**远程调试**则开放整个浏览器界面。从 Chrome 144 起，在运行中的浏览器必须于 `chrome://inspect/#remote-debugging` 手动允许连接，而 `--remote-debugging-port` 则强制要求使用默认目录以外的个人资料（[远程调试的变更](https://developer.chrome.com/blog/remote-debugging-port)）。
 
-工具以两种方式之一取用你使用的浏览器。扩展程序通过浏览器 API 操作标签页，不需要浏览器旗标。远程调试则把整个浏览器交给客户端。Chrome 144 以上可在运行中的浏览器里从 `chrome://inspect/#remote-debugging` 打开远程调试，并请你允许连接。`--remote-debugging-port` 参数要求使用默认以外的个人资料目录（[远程调试的变更](https://developer.chrome.com/blog/remote-debugging-port)）。
-
-| 工具                            | 机制                                                                           | 设置                                                            | Agent 能取用的范围                                                                     |
-| ------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| oh-my-webbridge                 | 扩展程序：Chrome 用 `chrome.debugger`，Firefox 用 WebExtension API             | 安装扩展程序，并输入一次 `omw pair` 的配对码                    | 会话打开的标签页，以及 `find_tab` 借用的当前标签页                                     |
-| Kimi 浏览器扩展程序             | 使用 `chrome.debugger` 的扩展程序                                              | 安装 daemon 与扩展程序                                          | 会话打开的标签页，以及 `find_tab` 借用的当前标签页                                     |
-| Browser MCP                     | 使用 `chrome.debugger` 的扩展程序，只附加到 Agent 使用的标签页                 | 安装扩展程序与 MCP 服务器，核对一次六位数配对码并允许           | Agent 打开的标签页、它用 `tab select` 选取的你的标签页，以及你拖进其标签页分组的标签页 |
-| Playwright MCP 加 `--extension` | 扩展程序中继                                                                   | 在连接页面核准每次连接，或设置 `PLAYWRIGHT_MCP_EXTENSION_TOKEN` | MCP 客户端标签页分组内的标签页                                                         |
-| Playwriter                      | 扩展程序中继                                                                   | 在每个要控制的标签页上点一下扩展程序图标                        | 每个打开扩展程序的标签页，所有会话都可取用                                             |
-| OpenCLI                         | 具 `debugger` 权限的扩展程序                                                   | 安装扩展程序                                                    | 它自己标签页分组内的标签页，以及会话绑定的标签页                                       |
-| Claude in Chrome                | 具 `debugger` 权限的扩展程序                                                   | 安装扩展程序，并以付费 Claude 方案登录                          | 对话标签页分组内的标签页，以及你加入分组的标签页                                       |
-| Chrome DevTools MCP             | 远程调试：`--autoConnect`（Chrome 144 以上）、`--browserUrl` 或 `--wsEndpoint` | 打开远程调试并允许连接                                          | 该个人资料的所有窗口                                                                   |
-| agent-browser                   | 远程调试：`--auto-connect` 或 `--cdp`                                          | 打开远程调试并允许连接                                          | 整个浏览器；`--pin-tab` 把会话绑定到一个标签页                                         |
-| PinchTab                        | 通过 `POST /instances/attach` 使用远程调试，默认关闭                           | 在设置中打开 attach，并以远程调试启动 Chrome                    | 整个浏览器                                                                             |
-| browser-use                     | 远程调试                                                                       | 在 `chrome://inspect/#remote-debugging` 打开远程调试            | 整个浏览器                                                                             |
-
-## 任务、可见性与本机访问 [#tasks-visibility-and-local-access]
-
-| 工具                | 任务单位                                                 | 可见的标示                                                     | 本机访问控制                                                                                           |
-| ------------------- | -------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| oh-my-webbridge     | 具名会话，有自己的标签页与标签页分组，共用同一个个人资料 | 页面上的会话标签、Agent 指针与焦点框；工具栏图标上的琥珀色指针 | `omw connection` 输出的 Bearer token，扩展程序以配对取得。带网页 `Origin` 或其他 `Host` 的请求会被拒绝 |
-| Kimi 浏览器扩展程序 | 具名会话，有自己的标签页分组，共用同一个个人资料         | 文档未说明                                                     | 其 Agent 指南中的请求不带凭证                                                                          |
-| Browser MCP         | 每个 AI 应用程序一个标签页分组                           | Chrome 的调试信息列；工具栏图标上的标签页数                    | `~/.browsermcp/daemon.json` 中的 token；与扩展程序签章配对                                             |
-| Playwright MCP      | 每个 MCP 客户端一个标签页分组                            | 以客户端命名的标签页分组；状态页列出已连接的客户端             | 连接页面的核准，或扩展程序 token                                                                       |
-| Playwriter          | 编号会话，各自保有变量；所有会话共用标签页               | Chrome 的自动化信息列；绿色扩展程序图标                        | 检查扩展程序的来源；token 只用于远程访问                                                               |
-| OpenCLI             | 持有标签页租约的 `--session` 名称                        | 文档未说明                                                     | 文档写明不使用 token                                                                                   |
-| Claude in Chrome    | 每个 Claude Code 会话一个标签页分组                      | 在可见的窗口中操作，遇到登录与 CAPTCHA 时暂停                  | 扩展程序与 Claude Code 都要登录 claude.ai                                                              |
-| Chrome DevTools MCP | 每个对话一个服务器；`isolatedContext` 分开 cookie        | 文档未说明                                                     | Chrome 的远程调试核准                                                                                  |
-| agent-browser       | 会话有自己的 daemon、浏览器与 cookie                     | 文档未说明                                                     | 每个会话一个 socket；其设置文件必须只有拥有者可读                                                      |
-| PinchTab            | 运行个体：一个 Chrome 进程搭配一个个人资料               | 文档未说明                                                     | Bearer token                                                                                           |
-
-## 更适合用其他工具的情况 [#when-another-tool-fits-better]
-
-- **Agent 只通过 MCP 调用工具。** Playwright MCP、Browser MCP、Chrome DevTools MCP、agent-browser、PinchTab 与 Playwriter 可作为 MCP 服务器运行。oh-my-webbridge 没有 MCP 服务器；Agent 依技能说明运行 `omw call`。
-- **Windows。** Kimi 浏览器扩展程序、Playwright MCP、Chrome DevTools MCP、agent-browser、Claude in Chrome 与 OpenCLI 桌面应用程序支持 Windows。Playwriter 支持 WSL，PinchTab 发布有限支持的 Windows 可执行文件。oh-my-webbridge 在 macOS、Linux 与 Windows 上运行。
-- **Microsoft Edge。** Kimi 浏览器扩展程序、Browser MCP 与加上 `--extension` 的 Playwright MCP 可在 Edge 中使用。oh-my-webbridge 支持 Chrome 与 Firefox。
-- **从扩展程序商店安装。** oh-my-webbridge 已在 Chrome 在线应用程序商店和 Firefox 附加组件商店上架。两个商店都会更新浏览器扩展程序。daemon 需另外安装与更新。请参阅[开始使用](./getting-started.mdx#install-the-extension)。
-- **同时连接多个浏览器个人资料。** 一个 Browser MCP daemon 最多连接 8 个浏览器或 Chrome 个人资料。oh-my-webbridge 的 daemon 接受一个 Chrome 连接与一个 Firefox 连接。
-- **每个任务使用独立的 cookie。** agent-browser 的会话、PinchTab 的个人资料、Playwright MCP 的 `--isolated` 与 `isolatedContext`，以及 Chrome DevTools MCP 的 `isolatedContext` 会分开 cookie。oh-my-webbridge 的所有会话共用浏览器个人资料。
-- **没有桌面浏览器**，例如在 CI 中。agent-browser、Playwright MCP、Chrome DevTools MCP 与 PinchTab 会启动自己的浏览器，需要时以无头模式运行。oh-my-webbridge 需要一个已安装扩展程序且正在运行的 Chrome 或 Firefox。
-- **性能、内存与网络调试。** Chrome DevTools MCP 记录性能追踪、运行 Lighthouse 并读取堆积快照。Playwright MCP、Chrome DevTools MCP 与 agent-browser 可以模拟网络响应。
-- **在已登录的标签页上使用完整的 Playwright API。** Playwriter 在你打开其扩展程序的标签页上运行 Playwright 代码。
-- **常用网站的现成命令。** OpenCLI 附带转接器，可从 100 多个网站取回结构化数据。
-- **工具内含模型。** Claude in Chrome 与 Kimi 侧边栏以自己的模型运行任务。browser-use 以你设置的模型运行任务，Stagehand 则在脚本中加入 AI 步骤（`act`、`observe`、`extract`）。oh-my-webbridge 运行你所使用的 Agent 送来的命令，本身不含模型。
+<Figure
+  src="/media/diagrams/comparison-access-isolation.png"
+  alt="扩展程序隔离式桥接与远程调试全浏览器访问架构对比：标注机制、标签页作用域、可见标示与本机验证。"
+  caption="11 款工具的浏览器取用机制、标签页隔离单位、页面可见标示与本机访问控制边界。"
+  width={1360}
+  height={820}
+/>
 
 ## 来源 [#sources]
 
-- Kimi 浏览器扩展程序：[产品页面](https://www.kimi.com/products/kimi-webbridge)、[安装脚本](https://cdn.kimi.com/webbridge/install.sh)、[版本清单](https://cdn.kimi.com/webbridge/latest/version.json)、`kimi-webbridge install-skill` 写入的 Agent 指南，以及 Chrome 在线应用程序商店中扩展程序 2.0.33 的 manifest。
-- Browser MCP：[服务器 README](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/README.md)、[工具定义](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/src/tools/browser.ts)、[命令](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/src/commands/commands.ts)、[贡献指南](https://github.com/BrowserMCP/mcp/blob/main/CONTRIBUTING.md)、[使用方式](https://browsermcp.io/docs/usage)、[运行方式](https://browsermcp.io/docs/how-it-works)。
-- Playwright MCP：[README](https://github.com/microsoft/playwright-mcp/blob/main/README.md)、[扩展程序 README](https://github.com/microsoft/playwright/blob/main/packages/extension/README.md)。
-- Playwriter：[README](https://github.com/remorses/playwriter/blob/main/README.md)、[会话](https://playwriter.dev/docs/sessions)。
-- Chrome DevTools MCP：[README](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/README.md)、[设置](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/configuration.md)、[高级用法](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/advanced-usage.md)、[工具参考](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md)。
-- agent-browser：[README](https://github.com/vercel-labs/agent-browser/blob/main/README.md)、[命令](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/commands.mdx)、[CDP 模式](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/cdp-mode.mdx)、[会话](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/sessions.mdx)。
-- PinchTab：[README](https://github.com/pinchtab/pinchtab/blob/main/README.md)、[附加 Chrome](https://github.com/pinchtab/pinchtab/blob/main/docs/guides/attach-chrome.md)、[安全性](https://github.com/pinchtab/pinchtab/blob/main/docs/guides/security.md)。
-- OpenCLI：[README](https://github.com/jackwener/OpenCLI/blob/main/README.md)、[Browser Bridge](https://github.com/jackwener/OpenCLI/blob/main/docs/guide/browser-bridge.md)。
-- Claude in Chrome：[Claude Code 文档](https://code.claude.com/docs/en/chrome)、[入门](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome)。
-- browser-use：[README](https://github.com/browser-use/browser-use/blob/main/README.md)。Stagehand：[README](https://github.com/browserbase/stagehand/blob/main/README.md)。
+- **oh-my-webbridge（`0.6.0`）**：[CLI 参考](./reference/cli.mdx)、[基准测试套件](https://github.com/oh-my-webbridge/oh-my-webbridge/tree/main/benchmarks)与 CI 实测 commit `45c0ef5`。
+- **Kimi 浏览器扩展程序（`2.0.34 / 2.0.33`，CI `2.0.40 / 2.0.39`）**：[产品页面](https://www.kimi.com/products/kimi-webbridge)、[安装脚本](https://cdn.kimi.com/webbridge/install.sh)、[版本清单](https://cdn.kimi.com/webbridge/latest/version.json)、`kimi-webbridge install-skill` 写入的 Agent 指南与 Chrome 商店 manifest。
+- **Browser MCP（`2.4.0`）**：[服务器 README](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/README.md)、[工具定义](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/src/tools/browser.ts)、[命令](https://github.com/BrowserMCP/mcp/blob/main/packages/mcp/src/commands/commands.ts)、[使用方式](https://browsermcp.io/docs/usage)与[运行方式](https://browsermcp.io/docs/how-it-works)。
+- **Playwright MCP（`0.0.85`）**：[README](https://github.com/microsoft/playwright-mcp/blob/main/README.md) 与[扩展程序 README](https://github.com/microsoft/playwright/blob/main/packages/extension/README.md)。
+- **Playwriter（`0.10.0`）**：[README](https://github.com/remorses/playwriter/blob/main/README.md) 与[会话](https://playwriter.dev/docs/sessions)。
+- **Chrome DevTools MCP（`1.13.0`）**：[README](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/README.md)、[设置](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/configuration.md)、[高级用法](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/advanced-usage.md)与[工具参考](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md)。
+- **agent-browser（`0.42.0`）**：[README](https://github.com/vercel-labs/agent-browser/blob/main/README.md)、[命令](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/commands.mdx)、[CDP 模式](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/cdp-mode.mdx)与[会话](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/sessions.mdx)。
+- **PinchTab（`0.15.2`）**：[README](https://github.com/pinchtab/pinchtab/blob/main/README.md)、[附加 Chrome](https://github.com/pinchtab/pinchtab/blob/main/docs/guides/attach-chrome.md)与[安全性](https://github.com/pinchtab/pinchtab/blob/main/docs/guides/security.md)。
+- **OpenCLI（`2.0.3`）**：[README](https://github.com/jackwener/OpenCLI/blob/main/README.md) 与[Browser Bridge](https://github.com/jackwener/OpenCLI/blob/main/docs/guide/browser-bridge.md)。
+- **OpenCode Browse 与 open-browser-use**：[anomalyco/browse](https://github.com/anomalyco/browse) 与[open-browser-use](https://github.com/open-browser-use/open-browser-use)。
+- **Claude in Chrome（`Claude Code 1.0.36+`）**：[Claude Code 文档](https://code.claude.com/docs/en/chrome) 与[入门](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome)。
+- **browser-use（`1.0.2`）与 Stagehand（`4.4.0`）**：[browser-use README](https://github.com/browser-use/browser-use/blob/main/README.md) 与[Stagehand README](https://github.com/browserbase/stagehand/blob/main/README.md)。

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability (Private Report)
+    url: https://github.com/oh-my-webbridge/oh-my-webbridge/security/advisories/new
+    about: Report security vulnerabilities privately via GitHub Private Vulnerability Reporting (do not open public issues).
+  - name: Documentation
+    url: https://oh-my-webbridge.github.io/en/
+    about: Setup guides, CLI/SDK reference, architecture, and troubleshooting.

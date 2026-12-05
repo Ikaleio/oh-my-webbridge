@@ -66,9 +66,13 @@ A local daemon and a browser extension that let an agent work in the Chrome or F
 
 [Getting started](https://oh-my-webbridge.github.io/en/getting-started/) covers each step and building from source. Scripts can use `omw call` or the [JavaScript SDK](https://oh-my-webbridge.github.io/en/reference/sdk/).
 
-## Development
+## Development & Contributing
 
-The repository layout, test suites and release process are in [Development](https://oh-my-webbridge.github.io/en/development/).
+The repository layout, test suites and release process are in [Development](https://oh-my-webbridge.github.io/en/development/) and [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Security
+
+Report security vulnerabilities solely through [GitHub Private Vulnerability Reporting](https://github.com/oh-my-webbridge/oh-my-webbridge/security/advisories/new). See [SECURITY.md](SECURITY.md) for supported versions and security boundaries.
 
 ## License
 

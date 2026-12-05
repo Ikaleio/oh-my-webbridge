@@ -37,4 +37,4 @@ daemon 啟動 30 秒後與之後每六小時會向 `api.github.com` 查詢公開
 
 ## 問題 [#questions]
 
-隱私權相關問題請在 [GitHub Issues](https://github.com/oh-my-webbridge/oh-my-webbridge/issues) 提出。
+隱私權相關問題請在 [GitHub Issues](https://github.com/oh-my-webbridge/oh-my-webbridge/issues) 提出。若要私密回報安全性漏洞，請使用 [GitHub Security Advisories](https://github.com/oh-my-webbridge/oh-my-webbridge/security/advisories/new)（本專案唯一受理的漏洞回報管道，詳見 [SECURITY.md](https://github.com/oh-my-webbridge/oh-my-webbridge/blob/main/SECURITY.md)）。

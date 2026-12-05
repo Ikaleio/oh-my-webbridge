@@ -39,4 +39,4 @@ daemon 启动 30 秒后与之后每六小时会向 `api.github.com` 查找公开
 
 ## 问题 [#questions]
 
-隐私权相关问题请在 [GitHub Issues](https://github.com/oh-my-webbridge/oh-my-webbridge/issues) 提出。
+隐私权相关问题请在 [GitHub Issues](https://github.com/oh-my-webbridge/oh-my-webbridge/issues) 提出。若要私密回报安全性漏洞，请使用 [GitHub Security Advisories](https://github.com/oh-my-webbridge/oh-my-webbridge/security/advisories/new)（本项目唯一受理的漏洞回报管道，详见 [SECURITY.md](https://github.com/oh-my-webbridge/oh-my-webbridge/blob/main/SECURITY.md)）。
