@@ -174,3 +174,49 @@ func TestRefreshChecksPathConflictsBeforeReplacingFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestRefreshFollowsSymlinkTargetAndLocksCanonicalParent(t *testing.T) {
+	realParent := t.TempDir()
+	if err := Install(realParent, false); err != nil {
+		t.Fatal(err)
+	}
+	realTarget := filepath.Join(realParent, "oh-my-webbridge")
+	if err := os.WriteFile(filepath.Join(realTarget, "SKILL.md"), []byte("stale guide"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	aliasParent := t.TempDir()
+	aliasTarget := filepath.Join(aliasParent, "oh-my-webbridge")
+	if err := os.Symlink(realTarget, aliasTarget); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("creating directory symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+
+	held := flock.New(filepath.Join(realParent, ".oh-my-webbridge.lock"))
+	if err := held.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- Install(aliasParent, true) }()
+	select {
+	case err := <-done:
+		t.Fatalf("refresh via symlink ran while canonical parent lock was held: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := held.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := os.Lstat(aliasTarget)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("aliasTarget should stay a symlink, got mode=%v err=%v", info, err)
+	}
+	got, err := os.ReadFile(filepath.Join(realTarget, "SKILL.md"))
+	if err != nil || string(got) != Guide {
+		t.Fatalf("canonical SKILL.md was not refreshed: err=%v len=%d", err, len(got))
+	}
+}

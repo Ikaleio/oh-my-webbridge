@@ -129,9 +129,9 @@ unix_path() {
 # windows_env reads a variable of the Windows environment.
 windows_env() {
   if [ "$WSL" = 1 ]; then
-    (cd /mnt/c 2>/dev/null || cd /; cmd.exe /d /c "echo %$1%" 2>/dev/null) | tr -d '\r'
+    (cd /mnt/c 2>/dev/null || cd /; cmd.exe /d /c "if defined $1 echo %$1%" 2>/dev/null) | tr -d '\r'
   else
-    printenv "$1"
+    printenv "$1" 2>/dev/null || true
   fi
 }
 
@@ -291,13 +291,85 @@ fi
 
 # ---- skill -----------------------------------------------------------------
 
-if [ "$SKILL" = 1 ]; then
-  dirs=()
-  for agent in .agents .claude .codex; do
-    [ -d "$HOME/$agent" ] && dirs+=("$HOME/$agent/skills")
+has_claude_code() {
+  if command -v claude >/dev/null 2>&1; then return 0; fi
+  for bin in \
+    "$HOME/.local/bin/claude" \
+    "$HOME/.local/bin/claude.exe" \
+    "$HOME/.claude/local/claude" \
+    "$HOME/.claude/local/claude.exe" \
+    "$HOME/.bun/bin/claude" \
+    "$HOME/.bun/bin/claude.exe" \
+    "$HOME/.npm-global/bin/claude" \
+    "$HOME/.npm-global/bin/claude.cmd"; do
+    [ -x "$bin" ] && return 0
   done
-  [ ${#dirs[@]} -gt 0 ] || dirs=("$HOME/.agents/skills")
+  if [ "$TARGET" = windows ] && [ "$WSL" = 0 ]; then
+    local win_local win_appdata win_profile
+    win_local="$(windows_env LOCALAPPDATA)"
+    win_appdata="$(windows_env APPDATA)"
+    win_profile="$(windows_env USERPROFILE)"
+    for win_bin in \
+      "${win_local:+$(unix_path "$win_local")/Programs/claude/claude.exe}" \
+      "${win_appdata:+$(unix_path "$win_appdata")/npm/claude.cmd}" \
+      "${win_profile:+$(unix_path "$win_profile")/.local/bin/claude.exe}" \
+      "${win_profile:+$(unix_path "$win_profile")/.claude/local/claude.exe}" \
+      "${win_profile:+$(unix_path "$win_profile")/.bun/bin/claude.exe}"; do
+      [ -n "$win_bin" ] && [ -e "$win_bin" ] && return 0
+    done
+  fi
+  if [ -f "$HOME/.claude.json" ] && [ -d "$HOME/.claude" ]; then return 0; fi
+  for ext in \
+    "$HOME/.vscode/extensions"/anthropic.claude-code-* \
+    "$HOME/.vscode-insiders/extensions"/anthropic.claude-code-* \
+    "$HOME/.cursor/extensions"/anthropic.claude-code-* \
+    "$HOME/.windsurf/extensions"/anthropic.claude-code-*; do
+    [ -e "$ext" ] && return 0
+  done
+  return 1
+}
+
+same_dir() {
+  [ -d "$1" ] && [ -d "$2" ] || return 1
+  [ "$(cd "$1" 2>/dev/null && pwd -P)" = "$(cd "$2" 2>/dev/null && pwd -P)" ]
+}
+
+cleanup_legacy_codex_skill() {
+  local codex_skills="$1"
+  local codex_skill="$codex_skills/oh-my-webbridge"
+  if [ -L "$codex_skill" ]; then
+    rm -f "$codex_skill"
+    rm -f "$codex_skills/.oh-my-webbridge.lock"
+    ok "removed duplicate agent skill link in $codex_skill (Codex reads $HOME/.agents/skills)"
+    return 0
+  fi
+  [ -d "$codex_skill" ] || return 0
+  local extra
+  extra="$(find "$codex_skill" \( -type f -o -type l \) \
+    ! -path "$codex_skill/SKILL.md" \
+    ! -path "$codex_skill/references/*.mdx" \
+    ! -name '.DS_Store' ! -name 'Thumbs.db' 2>/dev/null | head -n 1)"
+  if [ -f "$codex_skill/SKILL.md" ] && [ -z "$extra" ]; then
+    rm -rf "$codex_skill"
+    rm -f "$codex_skills/.oh-my-webbridge.lock"
+    ok "removed duplicate agent skill in $codex_skill (Codex reads $HOME/.agents/skills)"
+    return 0
+  fi
+  warn "kept $codex_skill because it has custom files; remove it so Codex does not list oh-my-webbridge twice"
+  return 1
+}
+
+if [ "$SKILL" = 1 ]; then
+  canonical_dir="$HOME/.agents/skills"
+  dirs=("$canonical_dir")
+  if has_claude_code; then
+    dirs+=("$HOME/.claude/skills")
+  fi
+  canonical_ok=0
   for dir in "${dirs[@]}"; do
+    if [ "$dir" != "$canonical_dir" ] && same_dir "$dir/oh-my-webbridge" "$canonical_dir/oh-my-webbridge"; then
+      continue
+    fi
     target="$dir"
     [ "$TARGET" = windows ] && target="$(windows_path "$dir")"
     # macOS bash 3.2 treats an empty array as unset under set -u.
@@ -305,10 +377,26 @@ if [ "$SKILL" = 1 ]; then
     [ -d "$dir/oh-my-webbridge" ] && refresh=--refresh
     if "$DEST" install-skill ${refresh:+"$refresh"} "$target" >/dev/null; then
       ok "agent skill in $dir/oh-my-webbridge"
+      [ "$dir" = "$canonical_dir" ] && canonical_ok=1
     else
       warn "could not install the agent skill into $dir"
     fi
   done
+  if [ "$canonical_ok" = 1 ]; then
+    pruned=0
+    for codex_home in "$HOME/.codex" "${CODEX_HOME:-}"; do
+      [ -n "$codex_home" ] || continue
+      codex_skills="$codex_home/skills"
+      if [ -e "$codex_skills/oh-my-webbridge" ] || [ -L "$codex_skills/oh-my-webbridge" ]; then
+        if ! same_dir "$codex_skills" "$canonical_dir"; then
+          if cleanup_legacy_codex_skill "$codex_skills"; then
+            pruned=1
+          fi
+        fi
+      fi
+    done
+    [ "$pruned" = 1 ] && { "$DEST" install-skill --refresh >/dev/null 2>&1 || true; }
+  fi
 fi
 
 # ---- next steps ------------------------------------------------------------

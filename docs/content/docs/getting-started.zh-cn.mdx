@@ -44,7 +44,7 @@ curl -fsSL https://oh-my-webbridge.github.io/install.sh | bash
 irm https://oh-my-webbridge.github.io/install.ps1 | iex
 ```
 
-脚本会下载适用于你系统的最新发布版本，并以 `SHA256SUMS` 核对。它把 `omw` 安装到 `~/.local/bin`，或把 `omw.exe` 安装到 `%LOCALAPPDATA%\Programs\oh-my-webbridge` 并把该目录加入用户 `Path`。接着启动 daemon，并把 agent skill 安装到 `~/.agents`、`~/.claude` 与 `~/.codex` 中已存在者底下的 `skills`；三者都不存在时，安装到 `~/.agents/skills`。再次运行会就地更新：运行中的 daemon 会停止，可执行文件被取代后 daemon 再次启动。
+脚本会下载适用于你系统的最新发布版本，并以 `SHA256SUMS` 核对。它把 `omw` 安装到 `~/.local/bin`，或把 `omw.exe` 安装到 `%LOCALAPPDATA%\Programs\oh-my-webbridge` 并把该目录加入用户 `Path`。接着启动 daemon，并把 agent skill 安装到 `~/.agents/skills`（供 Codex 与其他支持 Agent Skills 的客户端使用）；若侦测到已安装 Claude Code，也会一并安装到 `~/.claude/skills`。再次运行会就地更新：运行中的 daemon 会停止，可执行文件被取代后 daemon 再次启动。
 
 | `install.sh`      | `install.ps1`     | 作用                                           |
 | ----------------- | ----------------- | ---------------------------------------------- |

@@ -42,7 +42,7 @@ In Windows PowerShell:
 irm https://oh-my-webbridge.github.io/install.ps1 | iex
 ```
 
-The script downloads the latest release for your system and checks it against `SHA256SUMS`. It installs `omw` to `~/.local/bin`, or `omw.exe` to `%LOCALAPPDATA%\Programs\oh-my-webbridge` and adds that directory to the user `Path`. Then it starts the daemon and installs the agent skill into `skills` below `~/.agents`, `~/.claude` and `~/.codex`, for each of those directories that exists, or into `~/.agents/skills` when none does. Running it again upgrades in place: a running daemon stops, the binary is replaced and the daemon starts again.
+The script downloads the latest release for your system and checks it against `SHA256SUMS`. It installs `omw` to `~/.local/bin`, or `omw.exe` to `%LOCALAPPDATA%\Programs\oh-my-webbridge` and adds that directory to the user `Path`. Then it starts the daemon and installs the agent skill into `~/.agents/skills` (used by Codex and other Agent Skills clients), and into `~/.claude/skills` as well when Claude Code is installed. Running it again upgrades in place: a running daemon stops, the binary is replaced and the daemon starts again.
 
 | `install.sh`      | `install.ps1`     | Effect                                                |
 | ----------------- | ----------------- | ----------------------------------------------------- |

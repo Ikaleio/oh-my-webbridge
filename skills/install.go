@@ -14,10 +14,27 @@ import (
 // Install writes a complete guide off to the side before publishing it.
 // Refresh replaces only paths shipped by this build.
 func Install(parent string, refresh bool) error {
-	if err := os.MkdirAll(parent, 0700); err != nil {
+	target := filepath.Join(parent, "oh-my-webbridge")
+	lockParent := parent
+	if refresh {
+		resolved, err := resolveSymlinkDir(target)
+		if err != nil {
+			return err
+		}
+		if resolved != "" {
+			target = resolved
+			lockParent = filepath.Dir(resolved)
+		} else if resolvedParent, err := resolveSymlinkDir(parent); err != nil {
+			return err
+		} else if resolvedParent != "" {
+			lockParent = resolvedParent
+			target = filepath.Join(resolvedParent, "oh-my-webbridge")
+		}
+	}
+	if err := os.MkdirAll(lockParent, 0700); err != nil {
 		return err
 	}
-	stage, err := os.MkdirTemp(parent, ".omw-skill-")
+	stage, err := os.MkdirTemp(lockParent, ".omw-skill-")
 	if err != nil {
 		return err
 	}
@@ -28,13 +45,12 @@ func Install(parent string, refresh bool) error {
 	if err := os.CopyFS(filepath.Join(stage, "references"), docs.References); err != nil {
 		return err
 	}
-	target := filepath.Join(parent, "oh-my-webbridge")
 	if !refresh {
 		return os.Rename(stage, target)
 	}
 	// Serialize refreshes across CLI processes. The lock file sits beside the
 	// Skill, so the installed Skill holds only the files this build ships.
-	lock := flock.New(filepath.Join(parent, ".oh-my-webbridge.lock"))
+	lock := flock.New(filepath.Join(lockParent, ".oh-my-webbridge.lock"))
 	if err := lock.Lock(); err != nil {
 		return err
 	}
@@ -86,6 +102,33 @@ func Install(parent string, refresh bool) error {
 		}
 	}
 	return replaceFiles(stage, target, files)
+}
+
+// resolveSymlinkDir resolves path if its final component is a symlink pointing
+// to a directory. It returns "" when path does not exist or is not a symlink.
+func resolveSymlinkDir(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return "", nil
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	targetInfo, err := os.Stat(resolved)
+	if err != nil {
+		return "", err
+	}
+	if !targetInfo.IsDir() {
+		return "", fmt.Errorf("expected a directory at %s", resolved)
+	}
+	return resolved, nil
 }
 
 func replaceFiles(stage, target string, files []string) error {

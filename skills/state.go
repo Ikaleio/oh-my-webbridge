@@ -41,6 +41,8 @@ func Record(configDir, parent, version string, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	abs = canonicalSkillParent(abs)
+	key := canonicalSkillKey(abs)
 	if err := os.MkdirAll(configDir, 0700); err != nil {
 		return err
 	}
@@ -57,7 +59,7 @@ func Record(configDir, parent, version string, now time.Time) error {
 	ts := now.UTC()
 	found := false
 	for i := range entries {
-		if entries[i].Dir == abs {
+		if entries[i].Dir == abs || canonicalSkillKey(entries[i].Dir) == key {
 			entries[i].Version = version
 			entries[i].Updated = ts
 			found = true
@@ -94,6 +96,7 @@ func RefreshInstalled(configDir, version string, now time.Time) ([]string, error
 	var kept []Entry
 	var refreshed []string
 	var errs []error
+	seen := make(map[string]bool)
 	changed := false
 	for _, entry := range entries {
 		guide := filepath.Join(entry.Dir, "oh-my-webbridge", "SKILL.md")
@@ -101,6 +104,17 @@ func RefreshInstalled(configDir, version string, now time.Time) ([]string, error
 			changed = true
 			continue
 		}
+		canonical := canonicalSkillParent(entry.Dir)
+		if canonical != entry.Dir {
+			entry.Dir = canonical
+			changed = true
+		}
+		key := canonicalSkillKey(entry.Dir)
+		if seen[key] {
+			changed = true
+			continue
+		}
+		seen[key] = true
 		if entry.Version != version {
 			if err := Install(entry.Dir, true); err != nil {
 				errs = append(errs, err)
@@ -159,4 +173,25 @@ func writeEntries(dir, path string, entries []Entry) error {
 		return err
 	}
 	return os.Rename(f.Name(), path)
+}
+
+func canonicalSkillParent(abs string) string {
+	if resolved, err := resolveSymlinkDir(filepath.Join(abs, "oh-my-webbridge")); err == nil && resolved != "" {
+		return filepath.Dir(resolved)
+	}
+	if resolved, err := resolveSymlinkDir(abs); err == nil && resolved != "" {
+		return resolved
+	}
+	return abs
+}
+
+func canonicalSkillKey(parent string) string {
+	target := filepath.Join(parent, "oh-my-webbridge")
+	if resolved, err := filepath.EvalSymlinks(target); err == nil {
+		return resolved
+	}
+	if abs, err := filepath.Abs(target); err == nil {
+		return abs
+	}
+	return target
 }

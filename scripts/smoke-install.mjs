@@ -57,6 +57,14 @@ try {
   await check(bin, "install.sh upgrade");
   if (!windows && !(await stat(join(env.HOME, ".agents/skills/oh-my-webbridge/SKILL.md"))).isFile())
     throw Error("install.sh did not install the agent skill");
+  if (
+    !windows &&
+    (await stat(join(env.HOME, ".codex/skills/oh-my-webbridge")).then(
+      () => true,
+      () => false,
+    ))
+  )
+    throw Error("install.sh unexpectedly installed skill into ~/.codex/skills");
   await stop(bin);
   console.log(
     `install.sh installed and upgraded ${version} on ${process.platform}/${process.arch}`,

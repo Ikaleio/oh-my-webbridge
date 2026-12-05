@@ -164,15 +164,115 @@ Options:
       if ($LASTEXITCODE -ne 0) { throw "omw start failed" }
     }
 
-    if (-not $NoSkill) {
-      $skillDirs = @(foreach ($agent in ".agents", ".claude", ".codex") {
-          if (Test-Path -LiteralPath (Join-Path $HOME $agent) -PathType Container) { Join-Path $HOME "$agent\skills" }
+    function Test-ClaudeCode {
+      if (Get-Command claude -ErrorAction SilentlyContinue) { return $true }
+      $candidates = @(
+        (Join-Path $HOME ".local\bin\claude.exe"),
+        (Join-Path $HOME ".claude\local\claude.exe"),
+        (Join-Path $HOME ".bun\bin\claude.exe")
+      )
+      if ($env:LOCALAPPDATA) { $candidates += (Join-Path $env:LOCALAPPDATA "Programs\claude\claude.exe") }
+      if ($env:APPDATA) { $candidates += (Join-Path $env:APPDATA "npm\claude.cmd") }
+      foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $true }
+      }
+      if ((Test-Path -LiteralPath (Join-Path $HOME ".claude.json") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $HOME ".claude") -PathType Container)) {
+        return $true
+      }
+      foreach ($extRoot in @(".vscode\extensions", ".vscode-insiders\extensions", ".cursor\extensions", ".windsurf\extensions")) {
+        $extDir = Join-Path $HOME $extRoot
+        if ((Test-Path -LiteralPath $extDir -PathType Container) -and
+          (@(Get-ChildItem -LiteralPath $extDir -Filter "anthropic.claude-code-*" -ErrorAction SilentlyContinue).Count -gt 0)) {
+          return $true
+        }
+      }
+      return $false
+    }
+
+    function Resolve-SkillTarget([string]$Path) {
+      $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+      if ($null -eq $item) { return $null }
+      if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $item.PSObject.Properties["Target"] -and $item.Target) {
+        $linkTarget = @($item.Target)[0]
+        if (-not [IO.Path]::IsPathRooted($linkTarget)) {
+          $linkTarget = Join-Path (Split-Path -Parent $Path) $linkTarget
+        }
+        return [IO.Path]::GetFullPath($linkTarget).TrimEnd('\', '/')
+      }
+      return [IO.Path]::GetFullPath($item.FullName).TrimEnd('\', '/')
+    }
+
+    function Remove-LegacyCodexSkill([string]$CodexSkills) {
+      $codexSkill = Join-Path $CodexSkills "oh-my-webbridge"
+      $item = Get-Item -LiteralPath $codexSkill -Force -ErrorAction SilentlyContinue
+      if ($null -eq $item) { return $false }
+      $lockFile = Join-Path $CodexSkills ".oh-my-webbridge.lock"
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        if ($item.PSIsContainer) { [IO.Directory]::Delete($codexSkill) } else { [IO.File]::Delete($codexSkill) }
+        Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue
+        Ok "removed duplicate agent skill link in $codexSkill (Codex reads $HOME\.agents\skills)"
+        return $true
+      }
+      if (-not $item.PSIsContainer) { return $false }
+      $hasGuide = Test-Path -LiteralPath (Join-Path $codexSkill "SKILL.md") -PathType Leaf
+      $prefixLen = $codexSkill.TrimEnd('\', '/').Length + 1
+      $extra = @(Get-ChildItem -LiteralPath $codexSkill -Recurse -Force -ErrorAction SilentlyContinue | Where-Object {
+          if ($_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+          $rel = $_.FullName.Substring($prefixLen) -replace '\\', '/'
+          $rel -ne "SKILL.md" -and $rel -notmatch '^references/.*\.mdx$' -and $_.Name -notin @(".DS_Store", "Thumbs.db")
         })
-      if (-not $skillDirs) { $skillDirs = @(Join-Path $HOME ".agents\skills") }
+      if ($hasGuide -and $extra.Count -eq 0) {
+        Remove-Item -LiteralPath $codexSkill -Recurse -Force
+        Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue
+        Ok "removed duplicate agent skill in $codexSkill (Codex reads $HOME\.agents\skills)"
+        return $true
+      }
+      Warn "kept $codexSkill because it has custom files; remove it so Codex does not list oh-my-webbridge twice"
+      return $false
+    }
+
+    if (-not $NoSkill) {
+      $canonicalDir = Join-Path $HOME ".agents\skills"
+      $skillDirs = @($canonicalDir)
+      if (Test-ClaudeCode) {
+        $skillDirs += (Join-Path $HOME ".claude\skills")
+      }
+      $canonicalOk = $false
+      $canonicalResolved = $null
       foreach ($skills in $skillDirs) {
+        if ($skills -ne $canonicalDir -and $canonicalResolved) {
+          $resolved = Resolve-SkillTarget (Join-Path $skills "oh-my-webbridge")
+          if ($resolved -and $resolved.Equals($canonicalResolved, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        }
         $arguments = @("install-skill")
         if (Test-Path -LiteralPath (Join-Path $skills "oh-my-webbridge")) { $arguments += "--refresh" }
-        if ((Invoke-Quiet $exe ($arguments + $skills)) -eq 0) { Ok "agent skill in $skills\oh-my-webbridge" } else { Warn "could not install the agent skill into $skills" }
+        if ((Invoke-Quiet $exe ($arguments + $skills)) -eq 0) {
+          Ok "agent skill in $skills\oh-my-webbridge"
+          if ($skills -eq $canonicalDir) {
+            $canonicalOk = $true
+            $canonicalResolved = Resolve-SkillTarget (Join-Path $canonicalDir "oh-my-webbridge")
+          }
+        } else {
+          Warn "could not install the agent skill into $skills"
+        }
+      }
+      if ($canonicalOk) {
+        $pruned = $false
+        $codexHomes = @((Join-Path $HOME ".codex"))
+        if ($env:CODEX_HOME) { $codexHomes += $env:CODEX_HOME }
+        foreach ($codexHome in $codexHomes) {
+          $codexSkills = Join-Path $codexHome "skills"
+          $codexSkill = Join-Path $codexSkills "oh-my-webbridge"
+          if (Get-Item -LiteralPath $codexSkill -Force -ErrorAction SilentlyContinue) {
+            $resolvedSkills = Resolve-SkillTarget $codexSkills
+            $resolvedCanonical = Resolve-SkillTarget $canonicalDir
+            if (-not ($resolvedSkills -and $resolvedCanonical -and $resolvedSkills.Equals($resolvedCanonical, [StringComparison]::OrdinalIgnoreCase))) {
+              if (Remove-LegacyCodexSkill $codexSkills) { $pruned = $true }
+            }
+          }
+        }
+        if ($pruned) { Invoke-Quiet $exe @("install-skill", "--refresh") | Out-Null }
       }
     }
   } finally {
