@@ -110,6 +110,211 @@ export function fault(error: object | string | number | boolean | null | undefin
     message: error instanceof Error ? error.message : (JSON.stringify(error) ?? "browser error"),
   };
 }
+
+const tabTargetArgs = ["tabId", "tab"] as const;
+const presetArgs = ["preset", "environment", "zen"] as const;
+const snapshotArgs = [
+  ...tabTargetArgs,
+  "interactive",
+  "compact",
+  "maxDepth",
+  "maxLines",
+  "maxChars",
+  "selector",
+] as const;
+const clickArgs = [...tabTargetArgs, "selector", "x", "y", "button"] as const;
+const selectorOnlyArgs = [...tabTargetArgs, "selector"] as const;
+const zenArgKeys = ["images", "fonts", "css", "javascript"] as const;
+
+const actionArgKeys: Record<string, readonly string[]> = {
+  navigate: ["url", "newTab", ...tabTargetArgs, "group_title", ...presetArgs],
+  window_new: ["url", ...presetArgs],
+  borrow_tab: ["url", "tabId"],
+  find_tab: ["url", "active"],
+  switch_tab: ["tabId"],
+  list_tabs: [],
+  list_targets: [],
+  close_tab: tabTargetArgs,
+  close_session: [],
+  release_tabs: ["keep", "close"],
+  preset: ["cmd", ...presetArgs],
+  snapshot: snapshotArgs,
+  find: ["query", ...snapshotArgs],
+  read_page: [...tabTargetArgs, "offset", "pageSize"],
+  evaluate: [...tabTargetArgs, "code", "contextId"],
+  get: [...tabTargetArgs, "selector", "property", "attribute"],
+  is: [...tabTargetArgs, "selector", "property"],
+  locate: [
+    ...tabTargetArgs,
+    "by",
+    "value",
+    "name",
+    "nth",
+    "cmd",
+    "text",
+    "property",
+    "attribute",
+    "button",
+    "amount",
+    "direction",
+    "x",
+    "y",
+  ],
+  click: clickArgs,
+  dblclick: clickArgs,
+  mouse_click: clickArgs,
+  hover: selectorOnlyArgs,
+  focus: selectorOnlyArgs,
+  check: selectorOnlyArgs,
+  uncheck: selectorOnlyArgs,
+  fill: [...tabTargetArgs, "selector", "value"],
+  select_option: [...tabTargetArgs, "selector", "value"],
+  key_type: [...tabTargetArgs, "selector", "text"],
+  send_keys: [...tabTargetArgs, "keys", "key"],
+  keyboard: [...tabTargetArgs, "cmd", "key", "keys", "text"],
+  mouse: [...tabTargetArgs, "cmd", "x", "y", "button", "amount"],
+  scroll: [...tabTargetArgs, "selector", "direction", "amount", "x", "y"],
+  drag: [...tabTargetArgs, "from", "to"],
+  wait: [
+    ...tabTargetArgs,
+    "selector",
+    "expression",
+    "load",
+    "text",
+    "url",
+    "idle",
+    "state",
+    "ms",
+    "timeoutMs",
+  ],
+  dialog: [...tabTargetArgs, "accept", "promptText"],
+  dialog_status: tabTargetArgs,
+  frame: [...tabTargetArgs, "cmd", "selector", "frameId", "name", "url"],
+  emulate: [
+    ...tabTargetArgs,
+    "width",
+    "height",
+    "deviceScaleFactor",
+    "mobile",
+    "colorScheme",
+    "latitude",
+    "longitude",
+    "offline",
+    "data",
+  ],
+  cookies: [...tabTargetArgs, "cmd", "name", "data"],
+  storage: [...tabTargetArgs, "cmd", "kind", "name", "value"],
+  console: [...tabTargetArgs, "cmd"],
+  network: [...tabTargetArgs, "cmd", "filter", "requestId"],
+  upload: [...tabTargetArgs, "selector", "files"],
+  download: [...tabTargetArgs, "url", "filename"],
+  screenshot: [...tabTargetArgs, "format", "quality", "selector", "fullPage", "path"],
+  save_as_pdf: [...tabTargetArgs, "paper_format", "landscape", "scale", "print_background", "path"],
+  cdp: [...tabTargetArgs, "method", "params", "sessionId"],
+  cdp_attach: ["tabId"],
+  cdp_detach: tabTargetArgs,
+  artifact_read: ["handle"],
+  artifact_close: ["handle"],
+  history: [...tabTargetArgs, "cmd"],
+  batch: ["steps"],
+};
+
+function unknownKeys(record: object, allowed: readonly string[]): string[] {
+  const allowedSet = new Set(allowed);
+  return Object.entries(record as Record<string, unknown>)
+    .filter(([key, value]) => value !== undefined && !allowedSet.has(key))
+    .map(([key]) => key)
+    .toSorted();
+}
+
+export function unknownArgWarnings(action: string, args: Args | undefined, prefix = ""): string[] {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return [];
+  const allowed = actionArgKeys[action];
+  if (!allowed) return [];
+  const warnings: string[] = [];
+  const unknown = unknownKeys(args, allowed);
+  if (unknown.length) {
+    warnings.push(
+      `${prefix}unknown arg(s) for ${action}: ${unknown.join(", ")} (supported: ${allowed.length ? allowed.join(", ") : "none"})`,
+    );
+  }
+  if (
+    allowed.includes("zen") &&
+    args.zen &&
+    typeof args.zen === "object" &&
+    !Array.isArray(args.zen)
+  ) {
+    const unknownZen = unknownKeys(args.zen, zenArgKeys);
+    if (unknownZen.length) {
+      warnings.push(
+        `${prefix}unknown zen arg(s) for ${action}: ${unknownZen.join(", ")} (supported: ${zenArgKeys.join(", ")})`,
+      );
+    }
+  }
+  return warnings;
+}
+
+export function commandWarnings(action: string, args: Args | undefined): string[] {
+  const warnings = unknownArgWarnings(action, args);
+  if (action === "batch" && Array.isArray(args?.steps)) {
+    const count = args.steps.length;
+    for (const [index, step] of args.steps.entries()) {
+      if (step && typeof step === "object" && typeof step.action === "string") {
+        warnings.push(
+          ...unknownArgWarnings(
+            step.action,
+            step.args,
+            `batch step ${index + 1} of ${count} (${step.action}): `,
+          ),
+        );
+      }
+    }
+  }
+  return warnings;
+}
+
+export function withWarnings(result: object, warnings: string[]): object {
+  return warnings.length ? { warnings, ...result } : result;
+}
+
+export function prependErrorWarnings(error: unknown, warnings: string[]): never {
+  if (!warnings.length) throw error;
+  const { code, message } = fault(error as Error);
+  if (code !== "invalid_args") throw error;
+  const prefix = `warning: ${warnings.join("; ")}`;
+  fail(code, message.startsWith(prefix) ? message : `${prefix}; ${message}`);
+}
+
+export function batchStepFailure(
+  step: { action: string; args?: Args },
+  index: number,
+  count: number,
+  error: unknown,
+): never {
+  const { code, message } = fault(error as Error);
+  const warnings = code === "invalid_args" ? unknownArgWarnings(step.action, step.args) : [];
+  const detail = warnings.length ? `warning: ${warnings.join("; ")}; ${message}` : message;
+  fail(code, `batch step ${index + 1} of ${count} (${step.action}): ${detail}`);
+}
+
+export async function executeChecked(
+  command: Command,
+  runner: (command: Command) => Promise<object>,
+  onError?: (error: Error) => void,
+): Promise<object> {
+  const warnings = commandWarnings(command.action, command.args);
+  try {
+    return withWarnings(await runner(command), warnings);
+  } catch (error) {
+    onError?.(error as Error);
+    if (!warnings.length) throw error;
+    const topWarnings =
+      command.action === "batch" && /^batch step \d+ of \d+ /u.test(fault(error as Error).message)
+        ? unknownArgWarnings("batch", command.args)
+        : warnings;
+    prependErrorWarnings(error, topWarnings);
+  }
+}
 export function stringArg(value: string | undefined, name: string): string {
   if (typeof value !== "string" || !value) fail("invalid_args", `${name} is required`);
   return value;
@@ -202,8 +407,7 @@ export function batchSteps(steps: Args["steps"]): NonNullable<Args["steps"]> {
           break;
       }
     } catch (error) {
-      const problem = fault(error as Error);
-      fail(problem.code, `${field} (${step.action}): ${problem.message}`);
+      batchStepFailure(step, index, steps.length, error);
     }
   }
   return steps;

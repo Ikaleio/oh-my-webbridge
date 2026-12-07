@@ -5,7 +5,18 @@ description: Use the local omw bridge to operate the user's Chrome or Firefox pr
 
 # oh-my-webbridge
 
-Use `omw` from PATH or `dist/omw` in a checkout. Use the bundled references or `omw help` when you need syntax beyond the examples below.
+Use `omw` from PATH or `dist/omw` in a checkout.
+
+**Read the matching offline file under `references/` before guessing action names, JSON argument keys, or platform rules.** This overview intentionally omits full argument schemas. Whenever you call an action whose exact keys are not shown below, or hit `invalid_args` / `warnings`, read the corresponding reference first rather than guessing names such as `eval`, `ref`, or `interactiveOnly`:
+
+- [action reference](references/reference/actions.mdx): read before calling unfamiliar actions (`click`, `evaluate`, `get`, `locate`, `scroll`, `emulate`, `cookies`, `storage`, `frame`, `upload`, `screenshot`), or for `snapshot` filters, selectors, `batch`, `wait`, and error codes.
+- [sessions and tab lifecycle](references/sessions.mdx): read before managing multiple tabs, borrowing tabs, or handing tabs back.
+- [CLI reference](references/reference/cli.mdx): read for daemon startup, `omw status`/`doctor`, pairing, or `omw call` flag syntax.
+- [Firefox permissions and action support](references/firefox.mdx): read before running Firefox tasks or handling `unsupported` / `restricted_tab`.
+- [presets](references/presets.mdx): read when page content is missing or changing `anti-ad` / `zen` / `none`.
+- [SDK](references/reference/sdk.mdx): read before writing scripted JS/TS automation with `sdk.mjs`.
+- [native CDP proxy](references/reference/cdp.mdx): read before connecting Playwright or external CDP clients.
+- [Windows](references/windows.mdx): read before calling `omw` from WSL2, Git Bash, or PowerShell.
 
 ## Choose the browser and tab
 
@@ -21,10 +32,10 @@ Give each independent task a session. Reuse it across sites. To use a named brow
 
 ## Read and interact
 
-Choose the first observation by what you need next. Use `snapshot` to choose a link or control, or `read_page` to extract text. When opening a known URL, send the navigation and that observation in one call:
+Choose the first observation by what you need next. Check [the action reference](references/reference/actions.mdx) for exact action names and keys (`click` takes `selector`, `evaluate` takes `code`, `fill` takes `selector` and `value`, `read_page` takes `offset`/`pageSize`, `find` takes `query`). Prefer filtered `snapshot` options (`interactive`, `compact`, `maxDepth`, `selector`) on large pages instead of dumping the full tree:
 
 ```sh
-omw call --browser firefox research batch '{"steps":[{"action":"navigate","args":{"url":"https://example.com"}},{"action":"snapshot"}]}'
+omw call --browser firefox research batch '{"steps":[{"action":"navigate","args":{"url":"https://example.com"}},{"action":"snapshot","args":{"interactive":true,"compact":true}}]}'
 ```
 
 Use the returned text or handles directly. For paginated text, follow `nextOffset` as `offset` until `complete`. For a control, use a current `@e` reference or semantic selector such as `label=Email`. A click can return while the old document is still visible. When the destination URL or a marker unique to the new state is known, batch the click, a `wait` for that URL, text or selector, and the observation you need. For inline SPA transitions without a fixed marker, use `wait {"idle":true}` or a short `wait {"ms":300}`, and pass `timeoutMs` on `wait` (within the outer `--timeout-ms`) so a slow step fails with `wait_timeout` instead of hitting the request deadline. Otherwise inspect the resulting page before choosing the next action. Pass multiline or shell-sensitive input as a JSON object via stdin, e.g. `omw call research fill - < request.json`.

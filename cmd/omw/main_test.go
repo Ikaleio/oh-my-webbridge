@@ -37,6 +37,31 @@ func TestPrintResponseKeepsStdoutAndReportsFaultCode(t *testing.T) {
 	}
 }
 
+func TestPrintResponseWithWarningsWritesWarningsBeforeBody(t *testing.T) {
+	body := `{"id":"1","result":{"warnings":["unknown arg(s) for snapshot: interactiveOnly (supported: tabId, tab, interactive, compact, maxDepth, maxLines, maxChars, selector)"],"tree":"` + strings.Repeat("a", 80*1024) + `"}}`
+	var out, warnOut strings.Builder
+	response := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}
+	if err := printResponseWithWarnings(&out, &warnOut, response); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(warnOut.String(), "omw: warning: unknown arg(s) for snapshot: interactiveOnly") {
+		t.Fatalf("warnings stderr = %q", warnOut.String())
+	}
+	if out.String() != body {
+		t.Fatalf("stdout body changed (len %d vs %d)", out.Len(), len(body))
+	}
+
+	var cleanOut, cleanWarn strings.Builder
+	cleanBody := `{"id":"2","result":{"tree":"\"warnings\":[\"ignored\"]"}}`
+	cleanResp := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(cleanBody))}
+	if err := printResponseWithWarnings(&cleanOut, &cleanWarn, cleanResp); err != nil {
+		t.Fatal(err)
+	}
+	if cleanWarn.Len() != 0 {
+		t.Fatalf("expected no warning for normal tree text, got %q", cleanWarn.String())
+	}
+}
+
 func TestParseServe(t *testing.T) {
 	options, err := parseServe([]string{"--cdp", "ws://127.0.0.1:9222/devtools/browser/x", "--home", "relative"})
 	if err != nil {

@@ -294,7 +294,56 @@ func request(c config.Config, method, path string, body []byte) error {
 		return err
 	}
 	defer res.Body.Close()
-	return printResponse(os.Stdout, res)
+	return printResponseWithWarnings(os.Stdout, os.Stderr, res)
+}
+
+func leadingResultWarnings(prefix []byte) []string {
+	dec := json.NewDecoder(bytes.NewReader(prefix))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return nil
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		if key == "result" {
+			tok, err := dec.Token()
+			if err != nil || tok != json.Delim('{') || !dec.More() {
+				return nil
+			}
+			firstKey, err := dec.Token()
+			if err != nil || firstKey != "warnings" {
+				return nil
+			}
+			var warnings []string
+			if err := dec.Decode(&warnings); err != nil {
+				return nil
+			}
+			return warnings
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return nil
+		}
+	}
+	return nil
+}
+
+func printResponseWithWarnings(out, warnOut io.Writer, res *http.Response) error {
+	if res.StatusCode >= 400 || warnOut == nil {
+		return printResponse(out, res)
+	}
+	prefix, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	if err != nil {
+		return err
+	}
+	for _, w := range leadingResultWarnings(prefix) {
+		fmt.Fprintln(warnOut, "omw: warning:", w)
+	}
+	_, err = io.Copy(out, io.MultiReader(bytes.NewReader(prefix), res.Body))
+	return err
 }
 
 func printResponse(out io.Writer, res *http.Response) error {

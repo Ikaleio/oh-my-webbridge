@@ -1227,3 +1227,44 @@ test("Firefox wait respects args.timeoutMs and supports args.ms", async (t) => {
     code: "wait_timeout",
   });
 });
+
+test("Firefox emits upfront warnings for unknown action args on results, failures, and batch steps", async (t) => {
+  const f = await fixture(t, {
+    ...owned,
+    page: async (op) => {
+      if (op === "snapshot") return { ok: true, value: { tree: "@e1.0 Root", truncated: false } };
+      return { ok: true, value: { success: true } };
+    },
+  });
+
+  const snap = await f.run("snapshot", { interactiveOnly: true });
+  assert.equal(Object.keys(snap)[0], "warnings");
+  assert.match(snap.warnings[0], /^unknown arg\(s\) for snapshot: interactiveOnly/u);
+
+  const clean = await f.run("snapshot", { interactive: true, compact: true });
+  assert.equal("warnings" in clean, false);
+
+  await assert.rejects(f.run("evaluate", { expr: "1" }), {
+    code: "invalid_args",
+    message: /^warning: unknown arg\(s\) for evaluate: expr .*code is required$/u,
+  });
+
+  const batchOut = await f.run("batch", {
+    steps: [{ action: "snapshot", args: { interactiveOnly: true } }],
+  });
+  assert.equal(Object.keys(batchOut)[0], "warnings");
+  assert.match(
+    batchOut.warnings[0],
+    /^batch step 1 of 1 \(snapshot\): unknown arg\(s\) for snapshot: interactiveOnly/u,
+  );
+
+  await assert.rejects(
+    f.run("batch", {
+      steps: [{ action: "click", args: { ref: "@e1.0" } }],
+    }),
+    {
+      code: "invalid_args",
+      message: /^batch step 1 of 1 \(click\): warning: unknown arg\(s\) for click: ref/u,
+    },
+  );
+});

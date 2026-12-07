@@ -38,7 +38,9 @@ import {
 import { snowflake } from "./id.js";
 import { forget as forgetNetwork, network, watchNetworkIdle } from "./network.js";
 import {
+  batchStepFailure,
   batchSteps,
+  executeChecked,
   fail,
   fault,
   nextPoll,
@@ -408,13 +410,14 @@ async function mouse(
 // Runs a command. chrome.tabs and chrome.debugger name a closed tab in the
 // errors they report, also from presets.ts; the command fails with tab_missing.
 export async function execute(command: Command, budget: Budget): Promise<object> {
-  try {
-    return await run(command, budget);
-  } catch (error) {
-    const tabId = closedTabId(error as Error);
-    if (tabId !== undefined) closedTab(tabId);
-    throw error;
-  }
+  return executeChecked(
+    command,
+    (cmd) => run(cmd, budget),
+    (error) => {
+      const tabId = closedTabId(error);
+      if (tabId !== undefined) closedTab(tabId);
+    },
+  );
 }
 async function run(command: Command, budget: Budget): Promise<object> {
   budget.check();
@@ -443,10 +446,9 @@ async function run(command: Command, budget: Budget): Promise<object> {
         try {
           budget.check();
           await watchCurrentTab();
-          results.push(await execute({ ...command, action: step.action, args: step.args }, budget));
+          results.push(await run({ ...command, action: step.action, args: step.args }, budget));
         } catch (error) {
-          const { code, message } = fault(error as Error);
-          fail(code, `batch step ${index + 1} of ${count} (${step.action}): ${message}`);
+          batchStepFailure(step, index, count, error);
         }
       }
       return { results };
@@ -480,7 +482,7 @@ async function run(command: Command, budget: Budget): Promise<object> {
       if (!Number.isInteger(args.nth)) fail("invalid_args", "nth must be an integer");
       selector += ` >>nth=${args.nth}`;
     }
-    return execute(
+    return run(
       {
         ...command,
         action: args.cmd ?? "get",

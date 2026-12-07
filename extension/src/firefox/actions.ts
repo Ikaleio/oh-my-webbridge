@@ -3,7 +3,9 @@ import { releaseLayer } from "../activity.js";
 import { presetConfig, type Preset } from "../filters.js";
 import { snowflake } from "../id.js";
 import {
+  batchStepFailure,
   batchSteps,
+  executeChecked,
   fail,
   fault,
   nextPoll,
@@ -229,13 +231,14 @@ async function open(
 
 // A Firefox call that names a closed tab fails with tab_missing.
 export async function execute(command: Command, budget: Budget): Promise<object> {
-  try {
-    return await act(command, budget);
-  } catch (error) {
-    const tabId = closedTabId(error as Error);
-    if (tabId !== undefined) closedTab(tabId);
-    throw error;
-  }
+  return executeChecked(
+    command,
+    (cmd) => act(cmd, budget),
+    (error) => {
+      const tabId = closedTabId(error);
+      if (tabId !== undefined) closedTab(tabId);
+    },
+  );
 }
 async function act(command: Command, budget: Budget): Promise<object> {
   budget.check();
@@ -263,10 +266,9 @@ async function act(command: Command, budget: Budget): Promise<object> {
         try {
           budget.check();
           await watchCurrentTab();
-          results.push(await execute({ ...command, action: step.action, args: step.args }, budget));
+          results.push(await act({ ...command, action: step.action, args: step.args }, budget));
         } catch (error) {
-          const { code, message } = fault(error as Error);
-          fail(code, `batch step ${index + 1} of ${steps.length} (${step.action}): ${message}`);
+          batchStepFailure(step, index, steps.length, error);
         }
       }
       return { results };

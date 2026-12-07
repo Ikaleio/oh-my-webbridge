@@ -2731,3 +2731,47 @@ test("CSS fill and click resolve objectId directly and re-locate SPA re-mounts o
   await assert.rejects(f.run("task", "click", { selector: ref }), { code: "stale_ref" });
   assert.equal(detachedReleases, 1, "detached @e ref releases its remote object once");
 });
+
+test("Chrome emits upfront warnings for unknown action args without false positives on locate", async (t) => {
+  const f = await borrowFixture(t);
+  await f.borrow("task");
+
+  const snap = await f.run("task", "snapshot", { interactiveOnly: true });
+  assert.equal(Object.keys(snap)[0], "warnings");
+  assert.match(snap.warnings[0], /^unknown arg\(s\) for snapshot: interactiveOnly/u);
+
+  const clean = await f.run("task", "snapshot", { interactive: true, compact: true });
+  assert.equal("warnings" in clean, false);
+
+  await assert.rejects(f.run("task", "click", { ref: "@e1.0" }), {
+    code: "invalid_args",
+    message:
+      /^warning: unknown arg\(s\) for click: ref .*selector or finite x\/y coordinates required$/u,
+  });
+
+  const batchOut = await f.run("task", "batch", {
+    steps: [
+      { action: "snapshot", args: { interactiveOnly: true } },
+      { action: "wait", args: { ms: 10 } },
+    ],
+  });
+  assert.equal(Object.keys(batchOut)[0], "warnings");
+  assert.match(
+    batchOut.warnings[0],
+    /^batch step 1 of 2 \(snapshot\): unknown arg\(s\) for snapshot: interactiveOnly/u,
+  );
+
+  await assert.rejects(
+    f.run("task", "batch", {
+      steps: [{ action: "click", args: { ref: "@e1.0" } }],
+    }),
+    {
+      code: "invalid_args",
+      message: /^batch step 1 of 1 \(click\): warning: unknown arg\(s\) for click: ref/u,
+    },
+  );
+
+  // locate forwards to element actions internally and must not trigger unknown-arg warnings.
+  const located = await f.run("task", "locate", { by: "css", value: "h1", property: "title" });
+  assert.equal("warnings" in located, false);
+});
