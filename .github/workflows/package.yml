@@ -23,14 +23,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: Ensure zstd is available
         run: bash scripts/ensure-zstd.sh
       - uses: ./.github/actions/setup
       - run: pnpm run build
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.benchmark_artifact != ''
         with:
           name: ${{ inputs.benchmark_artifact }}
@@ -72,7 +72,7 @@ jobs:
       - uses: ./.github/actions/setup
       - if: runner.os != 'Windows'
         run: node scripts/install-test-firefox.mjs
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.package.outputs.artifact }}
           path: dist/release/
