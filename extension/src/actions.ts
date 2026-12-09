@@ -932,29 +932,37 @@ async function run(command: Command, budget: Budget): Promise<object> {
     case "fill": {
       const selector = stringArg(args.selector, "selector");
       if (typeof args.value !== "string") fail("invalid_args", "value must be a string");
-      const rect = await onNode<Rect | boolean>(
-        tabId,
-        selector,
-        `function(){this.focus();if(this.isContentEditable){const r=document.createRange();r.selectNodeContents(this);const s=getSelection();s.removeAllRanges();s.addRange(r);}else if(typeof this.select==='function'){this.select();}else{throw Error('element is not editable');}const b=this.getBoundingClientRect();return {x:b.left,y:b.top,width:b.width,height:b.height};}`,
-      );
-      if (typeof rect === "object" && rect !== null && "x" in rect && topDocument(tabId))
-        actionTarget(tabId, rect, "fill");
-      budget.check();
-      // Chrome emits trusted beforeinput/input; no synthetic JS value setter is needed.
-      if (args.value === "") {
-        await send(tabId, "Input.dispatchKeyEvent", {
-          type: "keyDown",
-          key: "Backspace",
-          code: "Backspace",
-          windowsVirtualKeyCode: 8,
-        });
-        await send(tabId, "Input.dispatchKeyEvent", {
-          type: "keyUp",
-          key: "Backspace",
-          code: "Backspace",
-          windowsVirtualKeyCode: 8,
-        });
-      } else await send(tabId, "Input.insertText", { text: args.value });
+      // On a background tab, a rich editor can reset its selection when
+      // Chrome delivers focus with the first input. Emulate focus before
+      // selecting, and keep it enabled until the input is complete.
+      await sendRoot(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true });
+      try {
+        const rect = await onNode<Rect | boolean>(
+          tabId,
+          selector,
+          `function(){this.focus();if(this.isContentEditable){const r=document.createRange();r.selectNodeContents(this);const s=getSelection();s.removeAllRanges();s.addRange(r);}else if(typeof this.select==='function'){this.select();}else{throw Error('element is not editable');}const b=this.getBoundingClientRect();return {x:b.left,y:b.top,width:b.width,height:b.height};}`,
+        );
+        if (typeof rect === "object" && rect !== null && "x" in rect && topDocument(tabId))
+          actionTarget(tabId, rect, "fill");
+        budget.check();
+        // Chrome emits trusted beforeinput/input; no synthetic JS value setter is needed.
+        if (args.value === "") {
+          await send(tabId, "Input.dispatchKeyEvent", {
+            type: "keyDown",
+            key: "Backspace",
+            code: "Backspace",
+            windowsVirtualKeyCode: 8,
+          });
+          await send(tabId, "Input.dispatchKeyEvent", {
+            type: "keyUp",
+            key: "Backspace",
+            code: "Backspace",
+            windowsVirtualKeyCode: 8,
+          });
+        } else await send(tabId, "Input.insertText", { text: args.value });
+      } finally {
+        await sendRoot(tabId, "Emulation.setFocusEmulationEnabled", { enabled: false });
+      }
       return { success: true };
     }
     case "key_type": {
